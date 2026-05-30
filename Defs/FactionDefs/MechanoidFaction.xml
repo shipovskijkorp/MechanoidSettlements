@@ -22,7 +22,7 @@
     <requiredCountAtGameStart>0</requiredCountAtGameStart>
     <maxCountAtGameStart>1</maxCountAtGameStart>
     <settlementGenerationWeight>1.0</settlementGenerationWeight>
-    <settlementTexturePath>World/WorldObjects/Tier2</settlementTexturePath>
+    <settlementTexturePath>World/WorldObjects/Tier1</settlementTexturePath>
 
     <naturalEnemy>true</naturalEnemy>
     <permanentEnemy>true</permanentEnemy>
@@ -38,7 +38,7 @@
     <pawnsPlural>mechanoids</pawnsPlural>
     <techLevel>Spacer</techLevel>
     <basicMemberKind>Mech_Lancer</basicMemberKind>
-    <factionIconPath>UI/Icons/Factions/FactionIconMechanoid</factionIconPath>
+    <factionIconPath>World/WorldObjects/Tier1</factionIconPath>
 
     <allowedArrivalTemperatureRange>
       <min>-100</min>

@@ -728,24 +728,265 @@ namespace MechanoidSettlements
             return AccessTools.Method(typeof(Settlement), "ShouldRemoveMapNow");
         }
 
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
         public static bool Prefix(Settlement __instance, ref bool __result)
         {
             if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
                 return true;
 
-            if (__instance.HasMap && __instance.Map != null)
-            {
-                bool hasLivingDefenders = __instance.Map.mapPawns.AllPawnsSpawned
-                    .Any(pawn => pawn?.Faction == __instance.Faction && !pawn.Dead && !pawn.Downed);
+            // Never let vanilla auto-remove mechanoid settlement maps. Vanilla Settlement cleanup is
+            // tuned for human bases and can mark our custom generated site as defeated immediately
+            // after entry. Mechanoid sites should stay until mod code explicitly decides otherwise.
+            __result = false;
+            return false;
+        }
+    }
 
-                if (hasLivingDefenders)
-                {
-                    __result = false;
+    [HarmonyPatch]
+    public static class SettlementDefeatedUtility_MechanoidSettlersPatch
+    {
+        public static bool Prepare()
+        {
+            Type type = AccessTools.TypeByName("RimWorld.SettlementDefeatedUtility");
+            return type != null && type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Any(m => m.Name == "CheckDefeated");
+        }
+
+        public static IEnumerable<MethodBase> TargetMethods()
+        {
+            Type type = AccessTools.TypeByName("RimWorld.SettlementDefeatedUtility");
+            if (type == null)
+                yield break;
+
+            foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            {
+                if (method.Name == "CheckDefeated")
+                    yield return method;
+            }
+        }
+
+        public static bool Prefix(object[] __args)
+        {
+            if (__args == null)
+                return true;
+
+            foreach (object arg in __args)
+            {
+                if (arg is Settlement settlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
                     return false;
-                }
+
+                if (arg is Map map && map.Parent is Settlement mapSettlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(mapSettlement.Faction))
+                    return false;
             }
 
             return true;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Settlement_Draw_MechanoidTierIconPatch
+    {
+        public class IconOverrideState
+        {
+            public FactionDef Def;
+            public string OldSettlementTexturePath;
+            public string OldFactionIconPath;
+
+            public IconOverrideState(FactionDef def)
+            {
+                Def = def;
+                OldSettlementTexturePath = def.settlementTexturePath;
+                OldFactionIconPath = def.factionIconPath;
+            }
+
+            public void Restore()
+            {
+                if (Def == null)
+                    return;
+
+                Def.settlementTexturePath = OldSettlementTexturePath;
+                Def.factionIconPath = OldFactionIconPath;
+                MechanoidSettlementIconUtility.ClearFactionIconCache(Def);
+            }
+        }
+
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.Method(typeof(Settlement), "Draw");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static void Prefix(Settlement __instance, ref IconOverrideState __state)
+        {
+            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
+                return;
+
+            FactionDef factionDef = __instance.Faction.def;
+            if (factionDef == null)
+                return;
+
+            __state = new IconOverrideState(factionDef);
+            string iconPath = MechanoidSettlementBaseGenerator.TierIconPath(MechanoidSettlementBaseGenerator.TierFromWorldObject(__instance));
+            factionDef.settlementTexturePath = iconPath;
+            factionDef.factionIconPath = iconPath;
+            MechanoidSettlementIconUtility.ClearFactionIconCache(factionDef);
+        }
+
+        public static void Postfix(IconOverrideState __state)
+        {
+            __state?.Restore();
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Settlement_Material_MechanoidTierIconPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.PropertyGetter(typeof(Settlement), "Material");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(Settlement __instance, ref Material __result)
+        {
+            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
+                return true;
+
+            __result = MechanoidSettlementBaseGenerator.TierWorldMaterial(MechanoidSettlementBaseGenerator.TierFromWorldObject(__instance));
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Settlement_ExpandingIcon_MechanoidTierIconPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.PropertyGetter(typeof(Settlement), "ExpandingIcon");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(Settlement __instance, ref Texture2D __result)
+        {
+            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
+                return true;
+
+            __result = MechanoidSettlementBaseGenerator.TierIconTexture(MechanoidSettlementBaseGenerator.TierFromWorldObject(__instance));
+            return false;
+        }
+    }
+
+
+
+
+
+    [HarmonyPatch]
+    public static class Settlement_ExpandingIconColor_MechanoidTierIconPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.PropertyGetter(typeof(Settlement), "ExpandingIconColor");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(Settlement __instance, ref Color __result)
+        {
+            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
+                return true;
+
+            __result = Color.white;
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class WorldObject_Material_MechanoidTierIconPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.PropertyGetter(typeof(WorldObject), "Material");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(WorldObject __instance, ref Material __result)
+        {
+            if (!(__instance is Settlement settlement) || !MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                return true;
+
+            __result = MechanoidSettlementBaseGenerator.TierWorldMaterial(MechanoidSettlementBaseGenerator.TierFromWorldObject(settlement));
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class WorldObject_ExpandingIcon_MechanoidTierIconPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.PropertyGetter(typeof(WorldObject), "ExpandingIcon");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(WorldObject __instance, ref Texture2D __result)
+        {
+            if (!(__instance is Settlement settlement) || !MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                return true;
+
+            __result = MechanoidSettlementBaseGenerator.TierIconTexture(MechanoidSettlementBaseGenerator.TierFromWorldObject(settlement));
+            return false;
+        }
+    }
+
+    public static class MechanoidSettlementIconUtility
+    {
+        public static void ClearFactionIconCache(FactionDef factionDef)
+        {
+            if (factionDef == null)
+                return;
+
+            try
+            {
+                foreach (FieldInfo field in typeof(FactionDef).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    string name = field.Name.ToLowerInvariant();
+                    if (!name.Contains("icon") && !name.Contains("texture") && !name.Contains("material"))
+                        continue;
+
+                    if (field.FieldType == typeof(Texture2D) || field.FieldType == typeof(Material))
+                        field.SetValue(factionDef, null);
+                }
+            }
+            catch
+            {
+                // Cache clearing is best-effort only; drawing should not fail because of it.
+            }
         }
     }
 
@@ -1295,6 +1536,8 @@ namespace MechanoidSettlements
             var wo = (Settlement)WorldObjectMaker.MakeWorldObject(def);
             wo.Tile = Tile;
             wo.SetFaction(faction);
+            if (wo is MechanoidSettlementSite site)
+                site.settlementTier = Tier;
             TrySetSettlementName(wo);
             Find.WorldObjects.Add(wo);
             WorldObjectRef = wo;
@@ -1384,9 +1627,25 @@ namespace MechanoidSettlements
 
     public class MechanoidSettlementSite : Settlement
     {
+        public MechanoidSettlementTier settlementTier = MechanoidSettlementTier.Outpost;
+
+        private MechanoidSettlementTier ResolvedTier => MechanoidSettlementBaseGenerator.TierFromWorldObject(this);
+
+        public override Material Material => MechanoidSettlementBaseGenerator.TierWorldMaterial(ResolvedTier);
+
+        public override Texture2D ExpandingIcon => MechanoidSettlementBaseGenerator.TierIconTexture(ResolvedTier);
+
+        public override Color ExpandingIconColor => Color.white;
+
         public override string GetInspectString()
         {
             return MechanoidSettlementInspectUtility.BuildInspectString(this);
+        }
+
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            Scribe_Values.Look(ref settlementTier, "settlementTier", MechanoidSettlementTier.Outpost);
         }
     }
 
@@ -1542,13 +1801,17 @@ namespace MechanoidSettlements
     {
         private bool generated;
         private int ticksSinceMapInit;
+        private int ticksSinceGenerated;
 
         public bool Generated => generated;
+        public int TicksSinceGenerated => ticksSinceGenerated;
 
         public MapComponent_MechanoidSettlementContent(Map map) : base(map) { }
 
         public void MarkGenerated()
         {
+            if (!generated)
+                ticksSinceGenerated = 0;
             generated = true;
         }
 
@@ -1557,7 +1820,10 @@ namespace MechanoidSettlements
             base.MapComponentTick();
 
             if (generated)
+            {
+                ticksSinceGenerated++;
                 return;
+            }
 
             ticksSinceMapInit++;
             if (ticksSinceMapInit < 5)
@@ -1575,6 +1841,7 @@ namespace MechanoidSettlements
             base.ExposeData();
             Scribe_Values.Look(ref generated, "generated", false);
             Scribe_Values.Look(ref ticksSinceMapInit, "ticksSinceMapInit", 0);
+            Scribe_Values.Look(ref ticksSinceGenerated, "ticksSinceGenerated", 0);
         }
     }
 
@@ -1663,6 +1930,58 @@ namespace MechanoidSettlements
             Log.Message($"[MechanoidSettlements] Generated {settings.LogName} interior at tile {map.Tile}. Threat points={playerPoints:F0}, scale={strengthScale:F2}, pawns={pawnCount}, turrets={turretCount}, lootMultiplier={lootMultiplier}.");
         }
 
+        public static string TierIconPath(MechanoidSettlementTier tier)
+        {
+            switch (tier)
+            {
+                case MechanoidSettlementTier.FortressCore:
+                    return "World/WorldObjects/Tier3";
+                case MechanoidSettlementTier.HiveCluster:
+                    return "World/WorldObjects/Tier2";
+                default:
+                    return "World/WorldObjects/Tier1";
+            }
+        }
+
+        public static Texture2D TierIconTexture(MechanoidSettlementTier tier)
+        {
+            return ContentFinder<Texture2D>.Get(TierIconPath(tier), false) ?? BaseContent.BadTex;
+        }
+
+        public static Material TierWorldMaterial(MechanoidSettlementTier tier)
+        {
+            return MaterialPool.MatFrom(TierIconPath(tier), ShaderDatabase.WorldOverlayTransparentLit, Color.white);
+        }
+
+        public static bool HasActiveDefendersOrTurrets(Map map, Faction faction)
+        {
+            if (map == null || faction == null)
+                return false;
+
+            try
+            {
+                if (map.mapPawns.AllPawnsSpawned.Any(pawn => pawn?.Faction == faction && !pawn.Dead && !pawn.Downed))
+                    return true;
+            }
+            catch { }
+
+            try
+            {
+                foreach (Thing thing in map.listerThings.AllThings)
+                {
+                    if (thing == null || thing.Destroyed || thing.Faction != faction)
+                        continue;
+
+                    string defName = thing.def?.defName ?? string.Empty;
+                    if (defName.IndexOf("Turret", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
         private static float GetPlayerThreatPoints(Map fallbackMap)
         {
             try
@@ -1701,6 +2020,9 @@ namespace MechanoidSettlements
                 case "MechanoidScoutOutpost":
                     return MechanoidSettlementTier.Outpost;
             }
+
+            if (settlement is MechanoidSettlementSite site)
+                return site.settlementTier;
 
             string label = (settlement?.Label ?? settlement?.def?.label ?? string.Empty).ToLowerInvariant();
             if (label.Contains("t3") || label.Contains("fortress") || label.Contains("core"))
