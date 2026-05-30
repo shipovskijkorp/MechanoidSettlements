@@ -2848,6 +2848,9 @@ namespace MechanoidSettlements
         {
             string[] names =
             {
+                "MS_Apparel_EgerSuit",
+                "MS_Apparel_EgerArmor",
+                "MS_Apparel_EgerHelmet",
                 "Apparel_PowerArmor",
                 "Apparel_ArmorMarine",
                 "Apparel_ArmorCataphract"
