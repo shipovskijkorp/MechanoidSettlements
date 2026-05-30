@@ -849,7 +849,7 @@ namespace MechanoidSettlements
     {
         // How often (in-game days) the expansion logic ticks
         private const int ExpansionCheckIntervalDays = 15;
-        private const int MaxSettlements = 8;
+        private const int MaxSettlements = 18;
         private const int MinDistanceBetweenSettlements = 8; // tiles
         private const int MinDistanceFromPlayer = 5;
 
@@ -914,35 +914,92 @@ namespace MechanoidSettlements
 
         public bool TrySpawnOutpostNearPlayerSettlement(int playerTile)
         {
-            if (playerTile < 0)
-                return false;
+            return TryEnsureTierClusterNearPlayerSettlement(playerTile) > 0;
+        }
 
+        public int TryEnsureTierClusterNearPlayerSettlement(int playerTile)
+        {
+            if (playerTile < 0)
+                return 0;
+
+            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
+            if (faction == null)
+                return 0;
+
+            RegisterExistingWorldSettlements();
+
+            int spawned = 0;
+            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.Outpost, 4, 8, 4))
+                spawned++;
+            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.HiveCluster, 12, 22, 7))
+                spawned++;
+            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.FortressCore, 24, 42, 10))
+                spawned++;
+
+            return spawned;
+        }
+
+        private bool TrySpawnTierNearPlayerSettlement(int playerTile, MechanoidSettlementTier tier, int minRadius, int maxRadius, int minDistanceToOther)
+        {
             Faction faction = MechanoidFactionUtility.EnsureFactionExists();
             if (faction == null)
                 return false;
 
-            if (HasNearbyMechanoidSettlement(playerTile, 8))
-                return true;
+            if (HasMechanoidSettlementOfTierNear(playerTile, tier, maxRadius))
+                return false;
 
-            List<int> candidates = TilesInRadius(playerTile, 8)
+            List<int> candidates = TilesInRadius(playerTile, maxRadius)
                 .Where(tile => tile != playerTile)
-                .Where(tile => Find.WorldGrid.TraversalDistanceBetween(playerTile, tile) >= 4)
+                .Where(tile =>
+                {
+                    int distance = Find.WorldGrid.TraversalDistanceBetween(playerTile, tile);
+                    return distance >= minRadius && distance <= maxRadius;
+                })
                 .Where(tile => IsUsableSettlementTile(tile, faction))
-                .Where(tile => !IsTooCloseToAnyMechanoidSettlement(tile, 4))
+                .Where(tile => !IsTooCloseToAnyMechanoidSettlement(tile, minDistanceToOther))
                 .InRandomOrder()
                 .ToList();
 
             foreach (int tile in candidates)
             {
                 var settlement = new MechanoidSettlement();
-                settlement.Initialize(tile, MechanoidSettlementTier.Outpost);
+                settlement.Initialize(tile, tier);
                 RegisterSettlement(settlement);
                 settlement.SpawnWorldObject();
-                Log.Message($"[MechanoidSettlements] Nearby Outpost spawned around player settlement at tile {tile}.");
+                Log.Message($"[MechanoidSettlements] Nearby {MechanoidSettlementBaseGenerator.TierLabel(tier)} spawned around player settlement at tile {tile} (radius {minRadius}-{maxRadius}).");
                 return true;
             }
 
-            Log.Warning("[MechanoidSettlements] Could not find a valid tile within 8 tiles of player settlement for nearby mechanoid outpost.");
+            Log.Warning($"[MechanoidSettlements] Could not find a valid tile {minRadius}-{maxRadius} tiles from player settlement for {MechanoidSettlementBaseGenerator.TierLabel(tier)}.");
+            return false;
+        }
+
+        private bool HasMechanoidSettlementOfTierNear(int playerTile, MechanoidSettlementTier tier, int maxRadius)
+        {
+            if (playerTile < 0)
+                return false;
+
+            foreach (MechanoidSettlement settlement in settlements)
+            {
+                if (settlement == null || settlement.Tile < 0 || settlement.Tier != tier)
+                    continue;
+
+                if (Find.WorldGrid.TraversalDistanceBetween(playerTile, settlement.Tile) <= maxRadius)
+                    return true;
+            }
+
+            foreach (Settlement worldSettlement in Find.WorldObjects.Settlements)
+            {
+                if (worldSettlement?.Faction?.def?.defName != "MechanoidSettlers")
+                    continue;
+
+                if (MechanoidSettlementBaseGenerator.TierFromWorldObject(worldSettlement) != tier)
+                    continue;
+
+                if (Find.WorldGrid.TraversalDistanceBetween(playerTile, worldSettlement.Tile) <= maxRadius)
+                    return true;
+            }
+
             return false;
         }
 
@@ -1195,6 +1252,34 @@ namespace MechanoidSettlements
             AgeTicks = 0;
         }
 
+        private void TrySetSettlementName(Settlement settlement)
+        {
+            if (settlement == null)
+                return;
+
+            string name = Tier switch
+            {
+                MechanoidSettlementTier.FortressCore => "Mechanoid Fortress Core",
+                MechanoidSettlementTier.HiveCluster => "Mechanoid Hive Cluster",
+                _ => "Mechanoid Scout Outpost"
+            };
+
+            try
+            {
+                PropertyInfo property = AccessTools.Property(settlement.GetType(), "Name");
+                if (property != null && property.CanWrite)
+                {
+                    property.SetValue(settlement, name, null);
+                    return;
+                }
+
+                FieldInfo field = AccessTools.Field(settlement.GetType(), "name");
+                if (field != null)
+                    field.SetValue(settlement, name);
+            }
+            catch { }
+        }
+
         public void SpawnWorldObject()
         {
             var def = TierToWorldObjectDef();
@@ -1210,6 +1295,7 @@ namespace MechanoidSettlements
             var wo = (Settlement)WorldObjectMaker.MakeWorldObject(def);
             wo.Tile = Tile;
             wo.SetFaction(faction);
+            TrySetSettlementName(wo);
             Find.WorldObjects.Add(wo);
             WorldObjectRef = wo;
         }
@@ -1569,8 +1655,8 @@ namespace MechanoidSettlements
             BuildCompoundShell(map, faction, rect, tier);
             BuildInteriorLayout(map, faction, rect, tier);
             BuildDefensiveApproaches(map, faction, rect, tier);
-            SpawnPowerGrid(map, faction, rect, tier);
-            SpawnTurrets(map, faction, rect, tier, turretCount);
+            IntVec3 powerHub = SpawnPowerGrid(map, faction, rect, tier);
+            SpawnTurrets(map, faction, rect, tier, turretCount, powerHub);
             SpawnLoot(map, rect, lootStacks, lootMultiplier, tier);
             SpawnMechanoids(map, faction, center, tier, pawnCount, playerPoints);
 
@@ -1612,9 +1698,16 @@ namespace MechanoidSettlements
                     return MechanoidSettlementTier.HiveCluster;
                 case "MechanoidFortressCore":
                     return MechanoidSettlementTier.FortressCore;
-                default:
+                case "MechanoidScoutOutpost":
                     return MechanoidSettlementTier.Outpost;
             }
+
+            string label = (settlement?.Label ?? settlement?.def?.label ?? string.Empty).ToLowerInvariant();
+            if (label.Contains("t3") || label.Contains("fortress") || label.Contains("core"))
+                return MechanoidSettlementTier.FortressCore;
+            if (label.Contains("t2") || label.Contains("hive") || label.Contains("cluster") || label.Contains("relay") || label.Contains("node"))
+                return MechanoidSettlementTier.HiveCluster;
+            return MechanoidSettlementTier.Outpost;
         }
 
         public static string TierLabel(MechanoidSettlementTier tier)
@@ -1922,36 +2015,55 @@ namespace MechanoidSettlements
             }
         }
 
-        private static void SpawnPowerGrid(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        private static IntVec3 SpawnPowerGrid(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
         {
             ThingDef conduit = DefDatabase<ThingDef>.GetNamedSilentFail("PowerConduit");
             ThingDef battery = DefDatabase<ThingDef>.GetNamedSilentFail("Battery");
             ThingDef solar = DefDatabase<ThingDef>.GetNamedSilentFail("SolarGenerator");
             ThingDef chemfuel = DefDatabase<ThingDef>.GetNamedSilentFail("ChemfuelPoweredGenerator");
-            ThingDef geothermal = DefDatabase<ThingDef>.GetNamedSilentFail("GeothermalGenerator");
+            ThingDef vanometric = DefDatabase<ThingDef>.GetNamedSilentFail("VanometricPowerCell");
             IntVec3 c = rect.CenterCell;
+            CellRect powerRoom = CellRect.CenteredOn(new IntVec3(rect.minX + 9, 0, rect.maxZ - 8), tier == MechanoidSettlementTier.Outpost ? 8 : 11, tier == MechanoidSettlementTier.Outpost ? 7 : 9).ClipInsideMap(map);
+            IntVec3 hub = powerRoom.CenterCell;
 
-            for (int x = rect.minX + 3; x <= rect.maxX - 3; x++)
+            // Vanilla-like power backbone: a clean cross in the main corridors, plus a small grid in the power room.
+            for (int x = rect.minX + 4; x <= rect.maxX - 4; x++)
                 PlaceConduit(conduit, new IntVec3(x, 0, c.z), map, faction);
-            for (int z = rect.minZ + 3; z <= rect.maxZ - 3; z++)
+            for (int z = rect.minZ + 4; z <= rect.maxZ - 4; z++)
                 PlaceConduit(conduit, new IntVec3(c.x, 0, z), map, faction);
+
+            for (int x = powerRoom.minX + 1; x <= powerRoom.maxX - 1; x++)
+                PlaceConduit(conduit, new IntVec3(x, 0, hub.z), map, faction);
+            for (int z = powerRoom.minZ + 1; z <= powerRoom.maxZ - 1; z++)
+                PlaceConduit(conduit, new IntVec3(hub.x, 0, z), map, faction);
+
+            PlaceConduitPath(conduit, hub, c, map, faction);
+
+            List<Thing> powerThings = new List<Thing>();
+            powerThings.Add(SpawnBuilding(battery, hub + new IntVec3(-3, 0, -1), map, faction, null));
+            powerThings.Add(SpawnBuilding(battery, hub + new IntVec3(-1, 0, -1), map, faction, null));
+            powerThings.Add(SpawnBuilding(chemfuel, hub + new IntVec3(2, 0, -1), map, faction, null));
+            powerThings.Add(SpawnBuilding(solar, hub + new IntVec3(0, 0, 3), map, faction, null));
 
             if (tier >= MechanoidSettlementTier.HiveCluster)
             {
-                for (int x = rect.minX + 6; x <= rect.maxX - 6; x++)
-                    if (x % 3 == 0) PlaceConduit(conduit, new IntVec3(x, 0, rect.maxZ - 8), map, faction);
+                powerThings.Add(SpawnBuilding(battery, hub + new IntVec3(-3, 0, 2), map, faction, null));
+                powerThings.Add(SpawnBuilding(chemfuel, hub + new IntVec3(3, 0, 2), map, faction, null));
             }
 
-            SpawnBuilding(battery, c + new IntVec3(-5, 0, -4), map, faction, null);
-            SpawnBuilding(battery, c + new IntVec3(-7, 0, -4), map, faction, null);
-            SpawnBuilding(solar, c + new IntVec3(4, 0, -4), map, faction, null);
-            SpawnBuilding(chemfuel, c + new IntVec3(7, 0, -4), map, faction, null);
-
             if (tier == MechanoidSettlementTier.FortressCore)
-                SpawnBuilding(geothermal, c + new IntVec3(0, 0, 7), map, faction, null);
+            {
+                powerThings.Add(SpawnBuilding(vanometric ?? chemfuel, hub + new IntVec3(0, 0, -4), map, faction, null));
+                powerThings.Add(SpawnBuilding(battery, hub + new IntVec3(4, 0, -4), map, faction, null));
+            }
+
+            foreach (Thing thing in powerThings)
+                RouteConduitToThing(conduit, hub, thing, map, faction);
+
+            return hub;
         }
 
-        private static void SpawnTurrets(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier, int turretCount)
+        private static void SpawnTurrets(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier, int turretCount, IntVec3 powerHub)
         {
             List<ThingDef> turrets = TurretDefsForTier(tier);
             if (turrets.Count == 0 || turretCount <= 0)
@@ -1968,11 +2080,9 @@ namespace MechanoidSettlements
                     continue;
 
                 ThingDef turret = turrets[i % turrets.Count];
-                foreach (IntVec3 near in GenRadial.RadialCellsAround(spot, 1.5f, true))
-                    PlaceConduit(conduit, near, map, faction);
-
-                SpawnBuilding(turret, spot, map, faction, turret.MadeFromStuff ? plasteel : null);
+                Thing spawnedTurret = SpawnBuilding(turret, spot, map, faction, turret.MadeFromStuff ? plasteel : null);
                 RingWithBarricades(map, faction, spot, tier);
+                RouteConduitToThing(conduit, powerHub, spawnedTurret, map, faction);
             }
         }
 
@@ -2097,8 +2207,78 @@ namespace MechanoidSettlements
             }
             catch
             {
-                // Power conduits are decorative/supportive here. If a cell rejects one, skip it.
+                // Conduits can fail on occupied cells; routed networks have multiple segments, so skip blocked cells.
             }
+        }
+
+        private static void PlaceConduitPath(ThingDef conduit, IntVec3 from, IntVec3 to, Map map, Faction faction)
+        {
+            if (conduit == null || !from.InBounds(map) || !to.InBounds(map))
+                return;
+
+            int stepX = Math.Sign(to.x - from.x);
+            int stepZ = Math.Sign(to.z - from.z);
+            IntVec3 cur = from;
+            PlaceConduit(conduit, cur, map, faction);
+
+            while (cur.x != to.x)
+            {
+                cur = new IntVec3(cur.x + stepX, 0, cur.z);
+                PlaceConduit(conduit, cur, map, faction);
+            }
+
+            while (cur.z != to.z)
+            {
+                cur = new IntVec3(cur.x, 0, cur.z + stepZ);
+                PlaceConduit(conduit, cur, map, faction);
+            }
+        }
+
+        private static void RouteConduitToThing(ThingDef conduit, IntVec3 hub, Thing thing, Map map, Faction faction)
+        {
+            if (conduit == null || thing == null || !thing.Spawned)
+                return;
+
+            IntVec3 anchor = BestConduitAnchorFor(thing, hub, map);
+            PlaceConduitPath(conduit, hub, anchor, map, faction);
+            PlaceConduit(conduit, anchor, map, faction);
+        }
+
+        private static IntVec3 BestConduitAnchorFor(Thing thing, IntVec3 hub, Map map)
+        {
+            CellRect occupied = GenAdj.OccupiedRect(thing.Position, thing.Rotation, thing.def.Size);
+            List<IntVec3> candidates = occupied.ExpandedBy(1).Cells
+                .Where(c => c.InBounds(map) && !occupied.Contains(c))
+                .Where(c => c.GetEdifice(map) == null)
+                .OrderBy(c => c.DistanceToSquared(hub))
+                .ToList();
+
+            if (candidates.Count > 0)
+                return candidates[0];
+
+            return thing.Position;
+        }
+
+        private static void PrimePowerBuilding(Thing thing)
+        {
+            if (thing == null)
+                return;
+
+            try
+            {
+                CompRefuelable refuelable = thing.TryGetComp<CompRefuelable>();
+                if (refuelable != null)
+                    refuelable.Refuel(refuelable.Props.fuelCapacity);
+            }
+            catch { }
+
+            try
+            {
+                CompPowerBattery battery = thing.TryGetComp<CompPowerBattery>();
+                if (battery != null)
+                    battery.SetStoredEnergyPct(1f);
+            }
+            catch { }
         }
 
         private static void SpawnLoot(Map map, CellRect rect, int stackCount, int multiplier, MechanoidSettlementTier tier)
@@ -2248,10 +2428,10 @@ namespace MechanoidSettlements
             return center;
         }
 
-        private static void SpawnBuilding(ThingDef def, IntVec3 cell, Map map, Faction faction, ThingDef stuff)
+        private static Thing SpawnBuilding(ThingDef def, IntVec3 cell, Map map, Faction faction, ThingDef stuff)
         {
             if (def == null || !cell.InBounds(map))
-                return;
+                return null;
 
             try
             {
@@ -2259,7 +2439,7 @@ namespace MechanoidSettlements
                 foreach (IntVec3 c in occupied.Cells)
                 {
                     if (!c.InBounds(map))
-                        return;
+                        return null;
 
                     List<Thing> things = c.GetThingList(map).ToList();
                     foreach (Thing existingThing in things)
@@ -2280,10 +2460,13 @@ namespace MechanoidSettlements
                     spawnedThing.SetFaction(faction);
 
                 GenSpawn.Spawn(spawnedThing, cell, map);
+                PrimePowerBuilding(spawnedThing);
+                return spawnedThing;
             }
             catch (Exception ex)
             {
                 Log.Warning("[MechanoidSettlements] Failed to spawn building " + def.defName + " at " + cell + ": " + ex.Message);
+                return null;
             }
         }
     }
@@ -2350,16 +2533,12 @@ namespace MechanoidSettlements
                 if (playerTile < 0)
                     continue;
 
-                if (processedPlayerSettlementTiles.Contains(playerTile))
-                    continue;
+                int newlySpawned = comp.TryEnsureTierClusterNearPlayerSettlement(playerTile);
+                if (newlySpawned > 0)
+                    spawned += newlySpawned;
 
-                bool alreadyHadNearby = comp.HasNearbyMechanoidSettlement(playerTile, 8);
-                if (comp.TrySpawnOutpostNearPlayerSettlement(playerTile))
-                {
+                if (!processedPlayerSettlementTiles.Contains(playerTile))
                     processedPlayerSettlementTiles.Add(playerTile);
-                    if (!alreadyHadNearby)
-                        spawned++;
-                }
             }
 
             if (sendLetter && spawned > 0)
