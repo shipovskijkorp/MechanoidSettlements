@@ -3,33 +3,33 @@
 
   <WorldObjectDef>
     <defName>MechanoidScoutOutpost</defName>
-    <label>mechanoid scout outpost</label>
-    <description>A small forward position established by mechanoids. A handful of combat units guard prefabricated sensor arrays and resource extractors. These outposts are staging grounds for larger operations.</description>
+    <label>T1 mechanoid scout outpost</label>
+    <description>Threat tier T1. A compact forward mechanoid node with light patrols, basic turrets, and a modest cache of components and metals.</description>
     <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
-    <texture>World/WorldObjects/MechanoidOutpost</texture>
-    <expandingIconTexture>World/WorldObjects/MechanoidOutpost</expandingIconTexture>
+    <texture>World/WorldObjects/Tier1</texture>
+    <expandingIconTexture>World/WorldObjects/Tier1</expandingIconTexture>
     <selectable>true</selectable>
     <canHaveFaction>true</canHaveFaction>
   </WorldObjectDef>
 
   <WorldObjectDef>
     <defName>MechanoidHiveCluster</defName>
-    <label>mechanoid hive cluster</label>
-    <description>A fortified mechanoid settlement built around a central coordinator node. Steel walls, automated turrets, and dozens of combat mechanoids make this a formidable target. Contains significant quantities of components, steel, plasteel, and advanced technology.</description>
+    <label>T2 mechanoid hive cluster</label>
+    <description>Threat tier T2. A fortified mechanoid hive with heavier defenders, centipedes, layered walls, mixed turrets, and a stronger resource stockpile.</description>
     <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
-    <texture>World/WorldObjects/MechanoidHiveCluster</texture>
-    <expandingIconTexture>World/WorldObjects/MechanoidHiveCluster</expandingIconTexture>
+    <texture>World/WorldObjects/Tier2</texture>
+    <expandingIconTexture>World/WorldObjects/Tier2</expandingIconTexture>
     <selectable>true</selectable>
     <canHaveFaction>true</canHaveFaction>
   </WorldObjectDef>
 
   <WorldObjectDef>
     <defName>MechanoidFortressCore</defName>
-    <label>mechanoid fortress core</label>
-    <description>The most advanced mechanoid installation known to exist on this rimworld. An ancient superintelligence directs swarms of mechanoids from deep within this armored complex. Attacking is suicidal for most colonies — but the rewards are extraordinary.</description>
+    <label>T3 mechanoid fortress core</label>
+    <description>Threat tier T3. A major mechanoid fortress with boss-class machines, dense defenses, elite turrets, and the richest but most dangerous loot cache.</description>
     <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
-    <texture>World/WorldObjects/MechanoidFortress</texture>
-    <expandingIconTexture>World/WorldObjects/MechanoidFortress</expandingIconTexture>
+    <texture>World/WorldObjects/Tier3</texture>
+    <expandingIconTexture>World/WorldObjects/Tier3</expandingIconTexture>
     <selectable>true</selectable>
     <canHaveFaction>true</canHaveFaction>
   </WorldObjectDef>

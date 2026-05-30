@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -22,7 +23,15 @@ namespace MechanoidSettlements
     {
         static MechanoidSettlementsMod()
         {
-            new Harmony("shipovskijkorp.MechanoidSettlements").PatchAll();
+            try
+            {
+                new Harmony("shipovskijkorp.MechanoidSettlements").PatchAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("[MechanoidSettlements] Harmony PatchAll failed, but mod initialization will continue: " + ex);
+            }
+
             MechanoidWorldgenVisibilityUtility.MakeFactionVisibleInWorldgen();
             Log.Message("[MechanoidSettlements] Mechanoid Collective is initializing territorial protocols...");
         }
@@ -45,34 +54,21 @@ namespace MechanoidSettlements
                     return;
 
                 def.canMakeRandomly = true;
-                def.categoryTag = "Outlander";
-                def.humanlikeFaction = true;
+                def.categoryTag = "Mechanoid";
+                def.humanlikeFaction = false;
                 def.requiredCountAtGameStart = 0;
                 def.maxCountAtGameStart = Mathf.Max(def.maxCountAtGameStart, 1);
                 def.settlementGenerationWeight = Mathf.Max(def.settlementGenerationWeight, 1f);
+
+                // RimWorld 1.6 does not expose configurable-at-world-creation fields on FactionDef.
+                // The picker fix below injects this def into the world-creation page lists directly.
 
                 // Some RimWorld builds/modded UIs check optional visibility flags. Set them when present,
                 // but do it reflectively so this stays compatible if the field does not exist.
                 SetFieldIfExists(def, "hidden", false);
                 SetFieldIfExists(def, "isPlayer", false);
 
-                // Humanlike-style factions must have backstory categories or the faction picker can reject them.
-                FieldInfo backstoryCategoriesField = AccessTools.Field(typeof(FactionDef), "backstoryCategories");
-                if (backstoryCategoriesField != null)
-                {
-                    object existing = backstoryCategoriesField.GetValue(def);
-                    if (existing == null)
-                    {
-                        backstoryCategoriesField.SetValue(def, new List<string> { "Outlander" });
-                    }
-                    else if (existing is List<string> categories && categories.Count == 0)
-                    {
-                        categories.Add("Outlander");
-                    }
-                }
-
-                // Humanlike-style factions may expect a basic member kind while being generated.
-                // Use a mech pawn kind so the visible faction still remains mechanically mechanoid.
+                // Use a mech pawn kind as a safe basic member kind if this RimWorld build exposes that field.
                 FieldInfo basicMemberKindField = AccessTools.Field(typeof(FactionDef), "basicMemberKind");
                 if (basicMemberKindField != null && basicMemberKindField.GetValue(def) == null)
                 {
@@ -91,14 +87,372 @@ namespace MechanoidSettlements
             }
         }
 
+
+        public static void InjectFactionIntoWorldgenPage(object page)
+        {
+            if (page == null)
+                return;
+
+            FactionDef def = DefDatabase<FactionDef>.GetNamedSilentFail("MechanoidSettlers");
+            if (def == null)
+                return;
+
+            TryInjectFactionDefIntoObject(page, def, new HashSet<object>(), 0);
+        }
+
+        private static void TryInjectFactionDefIntoObject(object obj, FactionDef def, HashSet<object> seen, int depth)
+        {
+            if (obj == null || def == null || depth > 3)
+                return;
+
+            Type type = obj.GetType();
+            if (type.IsPrimitive || type == typeof(string) || type.IsEnum)
+                return;
+
+            if (seen.Contains(obj))
+                return;
+            seen.Add(obj);
+
+            if (obj is IList<FactionDef> factionList)
+            {
+                AddFactionDefIfMissing(factionList, def);
+                return;
+            }
+
+            if (obj is IList rawList)
+            {
+                bool containsFactionDef = false;
+                foreach (object entry in rawList)
+                {
+                    if (entry is FactionDef)
+                    {
+                        containsFactionDef = true;
+                        break;
+                    }
+                }
+
+                if (containsFactionDef)
+                {
+                    bool alreadyHas = false;
+                    foreach (object entry in rawList)
+                    {
+                        if ((entry as FactionDef)?.defName == def.defName)
+                        {
+                            alreadyHas = true;
+                            break;
+                        }
+                    }
+
+                    if (!alreadyHas)
+                        rawList.Add(def);
+                    return;
+                }
+
+                if (TryInjectFactionDefWrapper(rawList, def))
+                    return;
+            }
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (FieldInfo field in type.GetFields(flags))
+            {
+                if (field.FieldType == typeof(List<FactionDef>) || typeof(IList<FactionDef>).IsAssignableFrom(field.FieldType))
+                {
+                    if (field.GetValue(obj) is IList<FactionDef> list)
+                        AddFactionDefIfMissing(list, def);
+                    continue;
+                }
+
+                object value;
+                try
+                {
+                    value = field.GetValue(obj);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (value == null)
+                    continue;
+
+                if (value is FactionDef[] factionArray)
+                {
+                    if (!factionArray.Any(f => f?.defName == def.defName))
+                    {
+                        FactionDef[] extended = factionArray.Concat(new[] { def }).ToArray();
+                        field.SetValue(obj, extended);
+                    }
+                    continue;
+                }
+
+                if (ShouldRecurseInto(value))
+                    TryInjectFactionDefIntoObject(value, def, seen, depth + 1);
+            }
+        }
+
+        private static bool TryInjectFactionDefWrapper(IList rawList, FactionDef def)
+        {
+            if (rawList == null || def == null || rawList.Count == 0)
+                return false;
+
+            object sample = null;
+            foreach (object entry in rawList)
+            {
+                if (entry != null)
+                {
+                    sample = entry;
+                    break;
+                }
+            }
+
+            if (sample == null)
+                return false;
+
+            Type entryType = sample.GetType();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            bool entryHasFactionDef = entryType.GetFields(flags).Any(f => f.FieldType == typeof(FactionDef)) ||
+                                      entryType.GetProperties(flags).Any(p => p.CanRead && p.PropertyType == typeof(FactionDef));
+            if (!entryHasFactionDef)
+                return false;
+
+            foreach (object entry in rawList)
+            {
+                if (EntryContainsFactionDef(entry, def))
+                    return true;
+            }
+
+            object newEntry;
+            try
+            {
+                ConstructorInfo ctor = entryType.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+                newEntry = ctor != null ? ctor.Invoke(null) : FormatterServices.GetUninitializedObject(entryType);
+            }
+            catch
+            {
+                return false;
+            }
+
+            bool setFaction = false;
+            foreach (FieldInfo field in entryType.GetFields(flags))
+            {
+                try
+                {
+                    if (field.FieldType == typeof(FactionDef))
+                    {
+                        field.SetValue(newEntry, def);
+                        setFaction = true;
+                    }
+                    else if (field.FieldType == typeof(int) && field.Name.ToLowerInvariant().Contains("count"))
+                    {
+                        field.SetValue(newEntry, 0);
+                    }
+                    else if (field.FieldType == typeof(float) && field.Name.ToLowerInvariant().Contains("weight"))
+                    {
+                        field.SetValue(newEntry, 1f);
+                    }
+                    else if (field.FieldType == typeof(bool) && (field.Name.ToLowerInvariant().Contains("allowed") || field.Name.ToLowerInvariant().Contains("visible")))
+                    {
+                        field.SetValue(newEntry, true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            foreach (PropertyInfo prop in entryType.GetProperties(flags))
+            {
+                if (!prop.CanWrite)
+                    continue;
+
+                try
+                {
+                    if (prop.PropertyType == typeof(FactionDef))
+                    {
+                        prop.SetValue(newEntry, def, null);
+                        setFaction = true;
+                    }
+                    else if (prop.PropertyType == typeof(int) && prop.Name.ToLowerInvariant().Contains("count"))
+                    {
+                        prop.SetValue(newEntry, 0, null);
+                    }
+                    else if (prop.PropertyType == typeof(float) && prop.Name.ToLowerInvariant().Contains("weight"))
+                    {
+                        prop.SetValue(newEntry, 1f, null);
+                    }
+                    else if (prop.PropertyType == typeof(bool) && (prop.Name.ToLowerInvariant().Contains("allowed") || prop.Name.ToLowerInvariant().Contains("visible")))
+                    {
+                        prop.SetValue(newEntry, true, null);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (!setFaction)
+                return false;
+
+            try
+            {
+                rawList.Add(newEntry);
+                Log.Message("[MechanoidSettlements] Injected Mechanoid Collective into worldgen faction picker wrapper list: " + entryType.FullName);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool EntryContainsFactionDef(object entry, FactionDef def)
+        {
+            if (entry == null || def == null)
+                return false;
+
+            if (entry is FactionDef entryDef)
+                return entryDef.defName == def.defName;
+
+            Type entryType = entry.GetType();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            foreach (FieldInfo field in entryType.GetFields(flags))
+            {
+                try
+                {
+                    if (field.FieldType == typeof(FactionDef) && (field.GetValue(entry) as FactionDef)?.defName == def.defName)
+                        return true;
+                }
+                catch
+                {
+                }
+            }
+
+            foreach (PropertyInfo prop in entryType.GetProperties(flags))
+            {
+                if (!prop.CanRead || prop.PropertyType != typeof(FactionDef))
+                    continue;
+
+                try
+                {
+                    if ((prop.GetValue(entry, null) as FactionDef)?.defName == def.defName)
+                        return true;
+                }
+                catch
+                {
+                }
+            }
+
+            return false;
+        }
+
+        private static void AddFactionDefIfMissing(IList<FactionDef> list, FactionDef def)
+        {
+            if (list != null && def != null && !list.Any(f => f?.defName == def.defName))
+                list.Add(def);
+        }
+
+        private static bool ShouldRecurseInto(object value)
+        {
+            if (value == null)
+                return false;
+
+            Type type = value.GetType();
+            if (type.IsPrimitive || type == typeof(string) || type.IsEnum)
+                return false;
+
+            string fullName = type.FullName ?? string.Empty;
+            string ns = type.Namespace ?? string.Empty;
+            return ns.StartsWith("RimWorld") || ns.StartsWith("Verse") || fullName.Contains("World") || fullName.Contains("Faction");
+        }
+
         private static void SetFieldIfExists(object target, string fieldName, object value)
         {
-            FieldInfo field = AccessTools.Field(target.GetType(), fieldName);
+            SetMemberIfExists(target, fieldName, value);
+        }
+
+        private static void SetMemberIfExists(object target, string memberName, object value)
+        {
+            if (target == null || memberName.NullOrEmpty())
+                return;
+
+            Type type = target.GetType();
+            FieldInfo field = AccessTools.Field(type, memberName);
             if (field != null)
-                field.SetValue(target, value);
+            {
+                field.SetValue(target, CoerceValue(value, field.FieldType));
+                return;
+            }
+
+            PropertyInfo prop = AccessTools.Property(type, memberName);
+            if (prop != null && prop.CanWrite)
+                prop.SetValue(target, CoerceValue(value, prop.PropertyType), null);
+        }
+
+        private static object CoerceValue(object value, Type targetType)
+        {
+            if (value == null || targetType.IsInstanceOfType(value))
+                return value;
+
+            Type nullableType = Nullable.GetUnderlyingType(targetType);
+            if (nullableType != null)
+                targetType = nullableType;
+
+            if (targetType.IsEnum)
+                return Enum.ToObject(targetType, value);
+
+            return Convert.ChangeType(value, targetType);
         }
     }
 
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  WORLDGEN PICKER PATCH — force the faction into the Create World UI lists
+    // ═══════════════════════════════════════════════════════════════════
+
+    [HarmonyPatch]
+    public static class PageCreateWorldParams_MechanoidFactionPickerPatch
+    {
+        public static IEnumerable<MethodBase> TargetMethods()
+        {
+            foreach (string typeName in new[]
+            {
+                "RimWorld.Page_CreateWorldParams",
+                "RimWorld.Page_CreateWorld"
+            })
+            {
+                Type type = AccessTools.TypeByName(typeName);
+                if (type == null)
+                    continue;
+
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (MethodInfo method in type.GetMethods(flags))
+                {
+                    if (method.IsGenericMethodDefinition)
+                        continue;
+
+                    if (method.Name == "PreOpen" ||
+                        method.Name == "PostOpen" ||
+                        method.Name == "DoWindowContents" ||
+                        method.Name == "SetInitialSizeAndPosition")
+                    {
+                        yield return method;
+                    }
+                }
+            }
+        }
+
+        public static void Prefix(object __instance)
+        {
+            MechanoidWorldgenVisibilityUtility.InjectFactionIntoWorldgenPage(__instance);
+        }
+
+        public static void Postfix(object __instance)
+        {
+            MechanoidWorldgenVisibilityUtility.InjectFactionIntoWorldgenPage(__instance);
+        }
+    }
 
     // ═══════════════════════════════════════════════════════════════════
     //  FACTION CREATION FALLBACK — normal worldgen may omit nonstandard factions
@@ -285,15 +639,9 @@ namespace MechanoidSettlements
 
             if (settlement?.def != null)
             {
-                string tier = settlement.def.defName switch
-                {
-                    "MechanoidScoutOutpost" => MechanoidSettlementTier.Outpost.ToString(),
-                    "MechanoidHiveCluster" => MechanoidSettlementTier.HiveCluster.ToString(),
-                    "MechanoidFortressCore" => MechanoidSettlementTier.FortressCore.ToString(),
-                    _ => "Mechanoid settlement"
-                };
-
-                lines.Add("Tier: " + tier);
+                MechanoidSettlementTier tier = MechanoidSettlementBaseGenerator.TierFromWorldObject(settlement);
+                lines.Add("Tier: " + MechanoidSettlementBaseGenerator.TierLabel(tier));
+                lines.Add("Threat level: x" + MechanoidSettlementBaseGenerator.TierThreatMultiplier(tier).ToString("0.00"));
 
                 if (!string.IsNullOrWhiteSpace(settlement.def.description))
                     lines.Add(settlement.def.description);
@@ -532,7 +880,7 @@ namespace MechanoidSettlements
                     continue;
 
                 var data = new MechanoidSettlement();
-                data.Initialize(worldSettlement.Tile, MechanoidSettlementTier.Outpost);
+                data.Initialize(worldSettlement.Tile, MechanoidSettlementBaseGenerator.TierFromWorldObject(worldSettlement));
                 data.WorldObjectRef = worldSettlement;
                 settlements.Add(data);
             }
@@ -1154,9 +1502,11 @@ namespace MechanoidSettlements
             public int Height;
             public int PawnMin;
             public int PawnMax;
-            public int TurretCount;
+            public int TurretBase;
             public int LootStacks;
             public int LootMultiplier;
+            public float ThreatMultiplier;
+            public string LogName;
         }
 
         public static bool IsMechanoidSettlementMap(Map map)
@@ -1202,26 +1552,29 @@ namespace MechanoidSettlements
             MechanoidSettlementTier tier = TierFromWorldObject(settlement);
             BaseSettings settings = SettingsForTier(tier);
             float playerPoints = GetPlayerThreatPoints(map);
-            float strengthScale = Mathf.Clamp(playerPoints / 900f, 1f, 4.5f);
-            int turretCount = Mathf.RoundToInt(settings.TurretCount * Mathf.Clamp(strengthScale, 1f, 2.8f));
-            int pawnCount = Mathf.RoundToInt(Rand.RangeInclusive(settings.PawnMin, settings.PawnMax) * Mathf.Clamp(strengthScale, 1f, 2.4f));
-            int lootMultiplier = Mathf.Clamp(Mathf.RoundToInt(settings.LootMultiplier * Mathf.Clamp(strengthScale, 0.75f, 1.8f)), 1, tier == MechanoidSettlementTier.FortressCore ? 4 : 2);
-            int lootStacks = Mathf.Clamp(settings.LootStacks + Mathf.RoundToInt((strengthScale - 1f) * 1.5f), settings.LootStacks, settings.LootStacks + 4);
+            float strengthScale = Mathf.Clamp(playerPoints / 1000f, 0.85f, 3.5f);
+            float tierThreat = settings.ThreatMultiplier;
+            int pawnCount = Mathf.RoundToInt(Rand.RangeInclusive(settings.PawnMin, settings.PawnMax) * Mathf.Clamp(strengthScale * tierThreat, 0.85f, 3.0f));
+            int turretCount = Mathf.RoundToInt(settings.TurretBase * Mathf.Clamp(strengthScale, 0.9f, 2.0f));
+            int lootMultiplier = Mathf.Clamp(settings.LootMultiplier + Mathf.FloorToInt((strengthScale - 1f) * 0.6f), settings.LootMultiplier, settings.LootMultiplier + 2);
+            int lootStacks = Mathf.Clamp(settings.LootStacks + Mathf.RoundToInt((strengthScale - 1f) * 0.8f), settings.LootStacks, settings.LootStacks + 3);
 
             IntVec3 center = FindSafeCenter(map);
-            int width = Mathf.Min(map.Size.x - 24, Mathf.RoundToInt(settings.Width * Mathf.Clamp(1f + (strengthScale - 1f) * 0.12f, 1f, 1.35f)));
-            int height = Mathf.Min(map.Size.z - 24, Mathf.RoundToInt(settings.Height * Mathf.Clamp(1f + (strengthScale - 1f) * 0.12f, 1f, 1.35f)));
-            CellRect mainRect = CellRect.CenteredOn(center, width, height).ClipInsideMap(map);
+            int width = Mathf.Min(map.Size.x - 30, settings.Width);
+            int height = Mathf.Min(map.Size.z - 30, settings.Height);
+            CellRect rect = CellRect.CenteredOn(center, width, height).ClipInsideMap(map);
+            CellRect clearRect = rect.ExpandedBy(8).ClipInsideMap(map);
 
-            PrepareArea(map, mainRect);
-            BuildMainCompound(map, faction, mainRect, tier);
-            BuildInteriorRooms(map, faction, mainRect, tier);
-            BuildOuterDefenses(map, faction, mainRect, tier);
-            SpawnPowerAndTurrets(map, faction, mainRect, turretCount, tier);
-            SpawnLoot(map, mainRect, lootStacks, lootMultiplier, tier);
+            PrepareArea(map, clearRect, rect);
+            BuildCompoundShell(map, faction, rect, tier);
+            BuildInteriorLayout(map, faction, rect, tier);
+            BuildDefensiveApproaches(map, faction, rect, tier);
+            SpawnPowerGrid(map, faction, rect, tier);
+            SpawnTurrets(map, faction, rect, tier, turretCount);
+            SpawnLoot(map, rect, lootStacks, lootMultiplier, tier);
             SpawnMechanoids(map, faction, center, tier, pawnCount, playerPoints);
 
-            Log.Message($"[MechanoidSettlements] Generated {tier} interior at tile {map.Tile}. Threat points={playerPoints:F0}, scale={strengthScale:F2}, pawns={pawnCount}, turrets={turretCount}, lootMultiplier={lootMultiplier}.");
+            Log.Message($"[MechanoidSettlements] Generated {settings.LogName} interior at tile {map.Tile}. Threat points={playerPoints:F0}, scale={strengthScale:F2}, pawns={pawnCount}, turrets={turretCount}, lootMultiplier={lootMultiplier}.");
         }
 
         private static float GetPlayerThreatPoints(Map fallbackMap)
@@ -1233,14 +1586,10 @@ namespace MechanoidSettlements
                 {
                     if (map == null || !map.IsPlayerHome)
                         continue;
-
                     best = Mathf.Max(best, StorytellerUtility.DefaultThreatPointsNow(map));
                 }
 
-                if (best > 0f)
-                    return best;
-
-                return Mathf.Max(500f, StorytellerUtility.DefaultThreatPointsNow(fallbackMap));
+                return best > 0f ? best : Mathf.Max(500f, StorytellerUtility.DefaultThreatPointsNow(fallbackMap));
             }
             catch
             {
@@ -1250,17 +1599,12 @@ namespace MechanoidSettlements
 
         private static IntVec3 FindSafeCenter(Map map)
         {
-            IntVec3 center = map.Center;
-            if (center.InBounds(map))
-                return center;
-
-            if (CellFinder.TryFindRandomCell(map, c => c.Standable(map) && c.x > 30 && c.z > 30 && c.x < map.Size.x - 30 && c.z < map.Size.z - 30, out IntVec3 result))
+            if (CellFinder.TryFindRandomCell(map, c => c.Standable(map) && c.x > 35 && c.z > 35 && c.x < map.Size.x - 35 && c.z < map.Size.z - 35, out IntVec3 result))
                 return result;
-
-            return center;
+            return map.Center;
         }
 
-        private static MechanoidSettlementTier TierFromWorldObject(Settlement settlement)
+        public static MechanoidSettlementTier TierFromWorldObject(Settlement settlement)
         {
             switch (settlement?.def?.defName)
             {
@@ -1273,6 +1617,32 @@ namespace MechanoidSettlements
             }
         }
 
+        public static string TierLabel(MechanoidSettlementTier tier)
+        {
+            switch (tier)
+            {
+                case MechanoidSettlementTier.FortressCore:
+                    return "T3 Fortress Core";
+                case MechanoidSettlementTier.HiveCluster:
+                    return "T2 Hive Cluster";
+                default:
+                    return "T1 Scout Outpost";
+            }
+        }
+
+        public static float TierThreatMultiplier(MechanoidSettlementTier tier)
+        {
+            switch (tier)
+            {
+                case MechanoidSettlementTier.FortressCore:
+                    return 2.35f;
+                case MechanoidSettlementTier.HiveCluster:
+                    return 1.55f;
+                default:
+                    return 1.0f;
+            }
+        }
+
         private static BaseSettings SettingsForTier(MechanoidSettlementTier tier)
         {
             switch (tier)
@@ -1280,75 +1650,102 @@ namespace MechanoidSettlements
                 case MechanoidSettlementTier.FortressCore:
                     return new BaseSettings
                     {
-                        Width = 58,
-                        Height = 48,
-                        PawnMin = 22,
-                        PawnMax = 34,
-                        TurretCount = 14,
+                        Width = 64,
+                        Height = 52,
+                        PawnMin = 18,
+                        PawnMax = 28,
+                        TurretBase = 13,
                         LootStacks = 10,
-                        LootMultiplier = 2
+                        LootMultiplier = 3,
+                        ThreatMultiplier = 2.35f,
+                        LogName = "T3 Fortress Core"
                     };
                 case MechanoidSettlementTier.HiveCluster:
                     return new BaseSettings
                     {
-                        Width = 44,
-                        Height = 36,
-                        PawnMin = 14,
-                        PawnMax = 24,
-                        TurretCount = 9,
+                        Width = 48,
+                        Height = 40,
+                        PawnMin = 11,
+                        PawnMax = 18,
+                        TurretBase = 8,
                         LootStacks = 7,
-                        LootMultiplier = 1
+                        LootMultiplier = 2,
+                        ThreatMultiplier = 1.55f,
+                        LogName = "T2 Hive Cluster"
                     };
                 default:
                     return new BaseSettings
                     {
-                        Width = 30,
-                        Height = 24,
-                        PawnMin = 7,
-                        PawnMax = 12,
-                        TurretCount = 5,
+                        Width = 34,
+                        Height = 28,
+                        PawnMin = 6,
+                        PawnMax = 10,
+                        TurretBase = 4,
                         LootStacks = 4,
-                        LootMultiplier = 1
+                        LootMultiplier = 1,
+                        ThreatMultiplier = 1.0f,
+                        LogName = "T1 Scout Outpost"
                     };
             }
         }
 
-        private static void PrepareArea(Map map, CellRect rect)
+        private static void PrepareArea(Map map, CellRect clearRect, CellRect baseRect)
         {
-            TerrainDef floor = DefDatabase<TerrainDef>.GetNamedSilentFail("Concrete") ?? DefDatabase<TerrainDef>.GetNamedSilentFail("PavedTile");
+            TerrainDef exterior = DefDatabase<TerrainDef>.GetNamedSilentFail("Gravel") ?? DefDatabase<TerrainDef>.GetNamedSilentFail("PackedDirt");
+            TerrainDef interior = DefDatabase<TerrainDef>.GetNamedSilentFail("Concrete") ?? DefDatabase<TerrainDef>.GetNamedSilentFail("PavedTile");
+            TerrainDef hallway = DefDatabase<TerrainDef>.GetNamedSilentFail("Tile_Sterile") ?? DefDatabase<TerrainDef>.GetNamedSilentFail("PavedTile") ?? interior;
 
-            foreach (IntVec3 cell in rect.Cells)
+            foreach (IntVec3 cell in clearRect.Cells)
             {
                 if (!cell.InBounds(map))
                     continue;
 
-                List<Thing> things = cell.GetThingList(map).ToList();
-                foreach (Thing thing in things)
-                {
-                    if (thing is Pawn)
-                        continue;
+                ClearThingsAt(cell, map, clearPlants: true, clearBuildings: true);
 
-                    if (thing.def.destroyable)
-                        thing.Destroy(DestroyMode.Vanish);
-                }
+                if (exterior != null)
+                    map.terrainGrid.SetTerrain(cell, exterior);
+            }
 
-                if (floor != null)
-                    map.terrainGrid.SetTerrain(cell, floor);
+            foreach (IntVec3 cell in baseRect.Cells)
+            {
+                if (!cell.InBounds(map))
+                    continue;
+
+                if (interior != null)
+                    map.terrainGrid.SetTerrain(cell, interior);
+            }
+
+            foreach (IntVec3 cell in CrossCells(baseRect, 2))
+            {
+                if (cell.InBounds(map) && hallway != null)
+                    map.terrainGrid.SetTerrain(cell, hallway);
             }
         }
 
-        private static void BuildMainCompound(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        private static IEnumerable<IntVec3> CrossCells(CellRect rect, int halfWidth)
         {
-            ThingDef wallDef = DefDatabase<ThingDef>.GetNamedSilentFail("Wall");
-            ThingDef doorDef = DefDatabase<ThingDef>.GetNamedSilentFail("Door");
-            ThingDef stuff = DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
+            int cx = rect.CenterCell.x;
+            int cz = rect.CenterCell.z;
+            for (int x = rect.minX + 2; x <= rect.maxX - 2; x++)
+            {
+                for (int dz = -halfWidth; dz <= halfWidth; dz++)
+                    yield return new IntVec3(x, 0, cz + dz);
+            }
+            for (int z = rect.minZ + 2; z <= rect.maxZ - 2; z++)
+            {
+                for (int dx = -halfWidth; dx <= halfWidth; dx++)
+                    yield return new IntVec3(cx + dx, 0, z);
+            }
+        }
 
-            IntVec3 southDoor = new IntVec3(rect.CenterCell.x, 0, rect.minZ);
-            IntVec3 northDoor = new IntVec3(rect.CenterCell.x, 0, rect.maxZ);
-            IntVec3 westDoor = new IntVec3(rect.minX, 0, rect.CenterCell.z);
-            IntVec3 eastDoor = new IntVec3(rect.maxX, 0, rect.CenterCell.z);
+        private static void BuildCompoundShell(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        {
+            ThingDef wall = DefDatabase<ThingDef>.GetNamedSilentFail("Wall");
+            ThingDef door = DefDatabase<ThingDef>.GetNamedSilentFail("Door");
+            ThingDef wallStuff = WallStuffForTier(tier);
+            int wallLayers = tier == MechanoidSettlementTier.Outpost ? 1 : 2;
 
-            for (int layer = 0; layer < (tier == MechanoidSettlementTier.Outpost ? 1 : 2); layer++)
+            for (int layer = 0; layer < wallLayers; layer++)
             {
                 CellRect shell = new CellRect(rect.minX + layer, rect.minZ + layer, rect.Width - layer * 2, rect.Height - layer * 2);
                 foreach (IntVec3 cell in shell.Cells)
@@ -1360,44 +1757,89 @@ namespace MechanoidSettlements
                     if (!border)
                         continue;
 
-                    bool door = layer == 0 && (cell == southDoor || cell == northDoor || cell == westDoor || cell == eastDoor);
-                    SpawnBuilding(door ? doorDef : wallDef, cell, map, faction, stuff);
+                    if (layer == 0 && IsGateCell(cell, shell, tier))
+                        SpawnBuilding(door, cell, map, faction, wallStuff);
+                    else
+                        SpawnBuilding(wall, cell, map, faction, wallStuff);
                 }
             }
         }
 
-        private static void BuildInteriorRooms(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        private static bool IsGateCell(IntVec3 cell, CellRect shell, MechanoidSettlementTier tier)
         {
-            ThingDef stuff = DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
-            CellRect coreRoom = CellRect.CenteredOn(rect.CenterCell, Mathf.Max(10, rect.Width / 3), Mathf.Max(8, rect.Height / 3)).ClipInsideMap(map);
-            BuildInnerRoom(map, faction, coreRoom, stuff);
+            int cx = shell.CenterCell.x;
+            int cz = shell.CenterCell.z;
+            if (cell.z == shell.minZ && Mathf.Abs(cell.x - cx) <= 1)
+                return true;
+            if (tier >= MechanoidSettlementTier.HiveCluster && cell.z == shell.maxZ && Mathf.Abs(cell.x - cx) <= 1)
+                return true;
+            if (tier == MechanoidSettlementTier.FortressCore && cell.x == shell.minX && Mathf.Abs(cell.z - cz) <= 1)
+                return true;
+            if (tier == MechanoidSettlementTier.FortressCore && cell.x == shell.maxX && Mathf.Abs(cell.z - cz) <= 1)
+                return true;
+            return false;
+        }
 
-            CellRect lootRoom = CellRect.CenteredOn(new IntVec3(rect.maxX - 8, 0, rect.maxZ - 7), 9, 7).ClipInsideMap(map);
-            BuildInnerRoom(map, faction, lootRoom, stuff);
+        private static void BuildInteriorLayout(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        {
+            ThingDef stuff = WallStuffForTier(tier);
+            IntVec3 c = rect.CenterCell;
 
-            if (tier != MechanoidSettlementTier.Outpost)
+            // Symmetric rooms that leave a clean central cross corridor.
+            CellRect core = CellRect.CenteredOn(c, tier == MechanoidSettlementTier.Outpost ? 10 : tier == MechanoidSettlementTier.HiveCluster ? 14 : 18, tier == MechanoidSettlementTier.Outpost ? 8 : tier == MechanoidSettlementTier.HiveCluster ? 12 : 14).ClipInsideMap(map);
+            BuildRoom(map, faction, core, stuff, DoorSide.South | DoorSide.North | DoorSide.East | DoorSide.West);
+
+            CellRect loot = CellRect.CenteredOn(new IntVec3(rect.maxX - 9, 0, rect.maxZ - 8), tier == MechanoidSettlementTier.Outpost ? 8 : 11, tier == MechanoidSettlementTier.Outpost ? 7 : 9).ClipInsideMap(map);
+            BuildRoom(map, faction, loot, stuff, DoorSide.West | DoorSide.South);
+
+            CellRect power = CellRect.CenteredOn(new IntVec3(rect.minX + 9, 0, rect.maxZ - 8), tier == MechanoidSettlementTier.Outpost ? 8 : 11, tier == MechanoidSettlementTier.Outpost ? 7 : 9).ClipInsideMap(map);
+            BuildRoom(map, faction, power, stuff, DoorSide.East | DoorSide.South);
+
+            if (tier >= MechanoidSettlementTier.HiveCluster)
             {
-                CellRect powerRoom = CellRect.CenteredOn(new IntVec3(rect.minX + 8, 0, rect.maxZ - 7), 10, 8).ClipInsideMap(map);
-                CellRect guardRoom = CellRect.CenteredOn(new IntVec3(rect.minX + 8, 0, rect.minZ + 7), 10, 8).ClipInsideMap(map);
-                BuildInnerRoom(map, faction, powerRoom, stuff);
-                BuildInnerRoom(map, faction, guardRoom, stuff);
+                CellRect westGuard = CellRect.CenteredOn(new IntVec3(rect.minX + 9, 0, rect.minZ + 8), 11, 9).ClipInsideMap(map);
+                CellRect eastGuard = CellRect.CenteredOn(new IntVec3(rect.maxX - 9, 0, rect.minZ + 8), 11, 9).ClipInsideMap(map);
+                BuildRoom(map, faction, westGuard, stuff, DoorSide.East | DoorSide.North);
+                BuildRoom(map, faction, eastGuard, stuff, DoorSide.West | DoorSide.North);
             }
 
             if (tier == MechanoidSettlementTier.FortressCore)
             {
-                CellRect northBunker = CellRect.CenteredOn(new IntVec3(rect.CenterCell.x, 0, rect.maxZ - 8), 16, 7).ClipInsideMap(map);
-                CellRect southBunker = CellRect.CenteredOn(new IntVec3(rect.CenterCell.x, 0, rect.minZ + 8), 16, 7).ClipInsideMap(map);
-                BuildInnerRoom(map, faction, northBunker, stuff);
-                BuildInnerRoom(map, faction, southBunker, stuff);
+                CellRect northBunker = CellRect.CenteredOn(new IntVec3(c.x, 0, rect.maxZ - 9), 20, 8).ClipInsideMap(map);
+                CellRect southBunker = CellRect.CenteredOn(new IntVec3(c.x, 0, rect.minZ + 9), 20, 8).ClipInsideMap(map);
+                BuildRoom(map, faction, northBunker, stuff, DoorSide.South | DoorSide.East | DoorSide.West);
+                BuildRoom(map, faction, southBunker, stuff, DoorSide.North | DoorSide.East | DoorSide.West);
             }
+
+            SpawnCoreProps(map, faction, core, tier);
         }
 
-        private static void BuildInnerRoom(Map map, Faction faction, CellRect room, ThingDef stuff)
+        [Flags]
+        private enum DoorSide
         {
-            ThingDef wallDef = DefDatabase<ThingDef>.GetNamedSilentFail("Wall");
-            ThingDef doorDef = DefDatabase<ThingDef>.GetNamedSilentFail("Door");
-            IntVec3 doorSouth = new IntVec3(room.CenterCell.x, 0, room.minZ);
-            IntVec3 doorNorth = new IntVec3(room.CenterCell.x, 0, room.maxZ);
+            None = 0,
+            North = 1,
+            South = 2,
+            East = 4,
+            West = 8
+        }
+
+        private static void BuildRoom(Map map, Faction faction, CellRect room, ThingDef stuff, DoorSide doors)
+        {
+            ThingDef wall = DefDatabase<ThingDef>.GetNamedSilentFail("Wall");
+            ThingDef door = DefDatabase<ThingDef>.GetNamedSilentFail("Door");
+            if (wall == null)
+                return;
+
+            List<IntVec3> doorCells = new List<IntVec3>();
+            if ((doors & DoorSide.North) != 0)
+                doorCells.Add(new IntVec3(room.CenterCell.x, 0, room.maxZ));
+            if ((doors & DoorSide.South) != 0)
+                doorCells.Add(new IntVec3(room.CenterCell.x, 0, room.minZ));
+            if ((doors & DoorSide.East) != 0)
+                doorCells.Add(new IntVec3(room.maxX, 0, room.CenterCell.z));
+            if ((doors & DoorSide.West) != 0)
+                doorCells.Add(new IntVec3(room.minX, 0, room.CenterCell.z));
 
             foreach (IntVec3 cell in room.Cells)
             {
@@ -1408,243 +1850,310 @@ namespace MechanoidSettlements
                 if (!border)
                     continue;
 
-                SpawnBuilding(cell == doorSouth || cell == doorNorth ? doorDef : wallDef, cell, map, faction, stuff);
+                if (doorCells.Contains(cell))
+                    SpawnBuilding(door, cell, map, faction, stuff);
+                else
+                    SpawnBuilding(wall, cell, map, faction, stuff);
             }
         }
 
-        private static void BuildOuterDefenses(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        private static void SpawnCoreProps(Map map, Faction faction, CellRect core, MechanoidSettlementTier tier)
         {
-            ThingDef barricade = DefDatabase<ThingDef>.GetNamedSilentFail("Barricade")
-                ?? DefDatabase<ThingDef>.GetNamedSilentFail("Sandbags");
-            ThingDef spikeTrap = DefDatabase<ThingDef>.GetNamedSilentFail("TrapSpike");
+            IntVec3 c = core.CenterCell;
+            ThingDef node = DefDatabase<ThingDef>.GetNamedSilentFail("MechNode")
+                ?? DefDatabase<ThingDef>.GetNamedSilentFail("AncientGenerator")
+                ?? DefDatabase<ThingDef>.GetNamedSilentFail("Ship_Reactor");
+            ThingDef unstablePowerCell = DefDatabase<ThingDef>.GetNamedSilentFail("UnstablePowerCell");
+            ThingDef lamp = DefDatabase<ThingDef>.GetNamedSilentFail("StandingLamp");
+            ThingDef chargeTurret = DefDatabase<ThingDef>.GetNamedSilentFail("Turret_MechChargeBlaster")
+                ?? DefDatabase<ThingDef>.GetNamedSilentFail("Turret_Autocannon");
+
+            SpawnBuilding(node, c, map, faction, null);
+
+            if (tier >= MechanoidSettlementTier.HiveCluster)
+            {
+                SpawnBuilding(unstablePowerCell, c + new IntVec3(-3, 0, 0), map, faction, null);
+                SpawnBuilding(unstablePowerCell, c + new IntVec3(3, 0, 0), map, faction, null);
+            }
+
+            if (tier == MechanoidSettlementTier.FortressCore)
+            {
+                SpawnBuilding(chargeTurret, c + new IntVec3(0, 0, -4), map, faction, null);
+                SpawnBuilding(chargeTurret, c + new IntVec3(0, 0, 4), map, faction, null);
+            }
+
+            foreach (IntVec3 offset in new[] { new IntVec3(-4, 0, -3), new IntVec3(4, 0, -3), new IntVec3(-4, 0, 3), new IntVec3(4, 0, 3) })
+                SpawnBuilding(lamp, c + offset, map, faction, null);
+        }
+
+        private static void BuildDefensiveApproaches(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
+        {
+            ThingDef barricade = DefDatabase<ThingDef>.GetNamedSilentFail("Barricade") ?? DefDatabase<ThingDef>.GetNamedSilentFail("Sandbags");
+            ThingDef trap = DefDatabase<ThingDef>.GetNamedSilentFail("TrapSpike");
             ThingDef stuff = ThingDefOf.Steel;
+            IntVec3 c = rect.CenterCell;
 
-            List<IntVec3> bunkerCells = new List<IntVec3>();
-            for (int x = rect.minX + 3; x <= rect.maxX - 3; x += 4)
+            List<CellRect> killboxes = new List<CellRect>
             {
-                bunkerCells.Add(new IntVec3(x, 0, rect.minZ + 2));
-                bunkerCells.Add(new IntVec3(x, 0, rect.maxZ - 2));
-            }
-            for (int z = rect.minZ + 3; z <= rect.maxZ - 3; z += 4)
-            {
-                bunkerCells.Add(new IntVec3(rect.minX + 2, 0, z));
-                bunkerCells.Add(new IntVec3(rect.maxX - 2, 0, z));
-            }
+                CellRect.CenteredOn(new IntVec3(c.x, 0, rect.minZ + 4), Mathf.Min(18, rect.Width - 8), 5).ClipInsideMap(map)
+            };
 
-            foreach (IntVec3 cell in bunkerCells)
+            if (tier >= MechanoidSettlementTier.HiveCluster)
+                killboxes.Add(CellRect.CenteredOn(new IntVec3(c.x, 0, rect.maxZ - 4), Mathf.Min(18, rect.Width - 8), 5).ClipInsideMap(map));
+            if (tier == MechanoidSettlementTier.FortressCore)
             {
-                if (cell.InBounds(map) && Rand.Chance(tier == MechanoidSettlementTier.Outpost ? 0.55f : 0.85f))
-                    SpawnBuilding(barricade, cell, map, faction, stuff);
+                killboxes.Add(CellRect.CenteredOn(new IntVec3(rect.minX + 4, 0, c.z), 5, Mathf.Min(18, rect.Height - 8)).ClipInsideMap(map));
+                killboxes.Add(CellRect.CenteredOn(new IntVec3(rect.maxX - 4, 0, c.z), 5, Mathf.Min(18, rect.Height - 8)).ClipInsideMap(map));
             }
 
-            if (spikeTrap != null && tier != MechanoidSettlementTier.Outpost)
+            foreach (CellRect box in killboxes)
             {
-                for (int i = 0; i < 18; i++)
+                foreach (IntVec3 cell in box.Cells)
                 {
-                    IntVec3 cell = rect.RandomCell;
-                    if (cell.InBounds(map) && cell.Standable(map))
-                        SpawnBuilding(spikeTrap, cell, map, faction, stuff);
+                    if (!cell.InBounds(map) || !cell.Standable(map))
+                        continue;
+
+                    bool edgeLine = cell.x == box.minX || cell.x == box.maxX || cell.z == box.minZ || cell.z == box.maxZ;
+                    if (edgeLine && Rand.Chance(tier == MechanoidSettlementTier.Outpost ? 0.45f : 0.72f))
+                        SpawnBuilding(barricade, cell, map, faction, stuff);
+                    else if (trap != null && tier != MechanoidSettlementTier.Outpost && Rand.Chance(0.055f))
+                        SpawnBuilding(trap, cell, map, faction, stuff);
                 }
             }
         }
 
-        private static void SpawnPowerAndTurrets(Map map, Faction faction, CellRect rect, int turretCount, MechanoidSettlementTier tier)
+        private static void SpawnPowerGrid(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier)
         {
             ThingDef conduit = DefDatabase<ThingDef>.GetNamedSilentFail("PowerConduit");
             ThingDef battery = DefDatabase<ThingDef>.GetNamedSilentFail("Battery");
             ThingDef solar = DefDatabase<ThingDef>.GetNamedSilentFail("SolarGenerator");
-            ThingDef chemfuelGenerator = DefDatabase<ThingDef>.GetNamedSilentFail("ChemfuelPoweredGenerator");
-            ThingDef plasteel = DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
+            ThingDef chemfuel = DefDatabase<ThingDef>.GetNamedSilentFail("ChemfuelPoweredGenerator");
+            ThingDef geothermal = DefDatabase<ThingDef>.GetNamedSilentFail("GeothermalGenerator");
+            IntVec3 c = rect.CenterCell;
 
-            IntVec3 center = rect.CenterCell;
-            for (int x = rect.minX + 2; x <= rect.maxX - 2; x++)
+            for (int x = rect.minX + 3; x <= rect.maxX - 3; x++)
+                PlaceConduit(conduit, new IntVec3(x, 0, c.z), map, faction);
+            for (int z = rect.minZ + 3; z <= rect.maxZ - 3; z++)
+                PlaceConduit(conduit, new IntVec3(c.x, 0, z), map, faction);
+
+            if (tier >= MechanoidSettlementTier.HiveCluster)
             {
-                SpawnBuilding(conduit, new IntVec3(x, 0, center.z), map, faction, null);
-                if (tier != MechanoidSettlementTier.Outpost && x % 3 == 0)
-                    SpawnBuilding(conduit, new IntVec3(x, 0, rect.minZ + 5), map, faction, null);
-            }
-            for (int z = rect.minZ + 2; z <= rect.maxZ - 2; z++)
-            {
-                SpawnBuilding(conduit, new IntVec3(center.x, 0, z), map, faction, null);
-                if (tier != MechanoidSettlementTier.Outpost && z % 3 == 0)
-                    SpawnBuilding(conduit, new IntVec3(rect.maxX - 6, 0, z), map, faction, null);
+                for (int x = rect.minX + 6; x <= rect.maxX - 6; x++)
+                    if (x % 3 == 0) PlaceConduit(conduit, new IntVec3(x, 0, rect.maxZ - 8), map, faction);
             }
 
-            SpawnBuilding(battery, center + new IntVec3(-3, 0, -3), map, faction, null);
-            SpawnBuilding(battery, center + new IntVec3(-5, 0, -3), map, faction, null);
-            SpawnBuilding(solar, center + new IntVec3(3, 0, -3), map, faction, null);
-            SpawnBuilding(chemfuelGenerator, center + new IntVec3(5, 0, -3), map, faction, null);
+            SpawnBuilding(battery, c + new IntVec3(-5, 0, -4), map, faction, null);
+            SpawnBuilding(battery, c + new IntVec3(-7, 0, -4), map, faction, null);
+            SpawnBuilding(solar, c + new IntVec3(4, 0, -4), map, faction, null);
+            SpawnBuilding(chemfuel, c + new IntVec3(7, 0, -4), map, faction, null);
 
+            if (tier == MechanoidSettlementTier.FortressCore)
+                SpawnBuilding(geothermal, c + new IntVec3(0, 0, 7), map, faction, null);
+        }
+
+        private static void SpawnTurrets(Map map, Faction faction, CellRect rect, MechanoidSettlementTier tier, int turretCount)
+        {
             List<ThingDef> turrets = TurretDefsForTier(tier);
             if (turrets.Count == 0 || turretCount <= 0)
                 return;
 
-            List<IntVec3> spots = TurretSpots(rect);
+            ThingDef plasteel = DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
+            ThingDef conduit = DefDatabase<ThingDef>.GetNamedSilentFail("PowerConduit");
+            List<IntVec3> spots = TurretSpots(rect, tier);
+
             for (int i = 0; i < turretCount && i < spots.Count; i++)
             {
+                IntVec3 spot = spots[i];
+                if (!spot.InBounds(map))
+                    continue;
+
                 ThingDef turret = turrets[i % turrets.Count];
-                SpawnBuilding(turret, spots[i], map, faction, turret.MadeFromStuff ? plasteel : null);
-                SpawnBuilding(conduit, spots[i], map, faction, null);
-                RingWithBarricades(map, faction, spots[i]);
+                foreach (IntVec3 near in GenRadial.RadialCellsAround(spot, 1.5f, true))
+                    PlaceConduit(conduit, near, map, faction);
+
+                SpawnBuilding(turret, spot, map, faction, turret.MadeFromStuff ? plasteel : null);
+                RingWithBarricades(map, faction, spot, tier);
             }
         }
 
         private static List<ThingDef> TurretDefsForTier(MechanoidSettlementTier tier)
         {
-            List<string> names = new List<string>
+            List<string> names = new List<string>();
+            if (tier == MechanoidSettlementTier.Outpost)
             {
-                "Turret_MiniTurret",
-                "Turret_Autocannon",
-                "Turret_Slug"
-            };
-
-            if (tier != MechanoidSettlementTier.Outpost)
-            {
-                names.AddRange(new[]
-                {
-                    "Turret_MechMiniBlaster",
-                    "Turret_MechChargeBlaster",
-                    "Turret_MechCluster",
-                    "Turret_AutoMiniTurret"
-                });
+                names.AddRange(new[] { "Turret_MiniTurret", "Turret_Autocannon" });
             }
-
-            if (tier == MechanoidSettlementTier.FortressCore)
+            else if (tier == MechanoidSettlementTier.HiveCluster)
             {
-                names.AddRange(new[]
-                {
-                    "Turret_MechHeavyChargeBlaster",
-                    "Turret_MechInferno",
-                    "Turret_MechMortar"
-                });
+                names.AddRange(new[] { "Turret_Autocannon", "Turret_Slug", "Turret_MechMiniBlaster", "Turret_MechChargeBlaster", "Turret_AutoMiniTurret" });
+            }
+            else
+            {
+                names.AddRange(new[] { "Turret_Slug", "Turret_MechChargeBlaster", "Turret_MechHeavyChargeBlaster", "Turret_MechInferno", "Turret_MechMortar", "Turret_Autocannon" });
             }
 
             return names.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
         }
 
-        private static List<IntVec3> TurretSpots(CellRect rect)
+        private static List<IntVec3> TurretSpots(CellRect rect, MechanoidSettlementTier tier)
         {
             IntVec3 c = rect.CenterCell;
             List<IntVec3> spots = new List<IntVec3>
             {
-                new IntVec3(rect.minX + 4, 0, rect.minZ + 4),
-                new IntVec3(rect.maxX - 4, 0, rect.minZ + 4),
-                new IntVec3(rect.minX + 4, 0, rect.maxZ - 4),
-                new IntVec3(rect.maxX - 4, 0, rect.maxZ - 4),
-                new IntVec3(c.x - 8, 0, c.z),
-                new IntVec3(c.x + 8, 0, c.z),
-                new IntVec3(c.x, 0, c.z - 8),
-                new IntVec3(c.x, 0, c.z + 8),
-                new IntVec3(rect.minX + 4, 0, c.z),
-                new IntVec3(rect.maxX - 4, 0, c.z),
-                new IntVec3(c.x, 0, rect.minZ + 4),
-                new IntVec3(c.x, 0, rect.maxZ - 4),
-                new IntVec3(c.x - 13, 0, c.z - 7),
-                new IntVec3(c.x + 13, 0, c.z + 7),
-                new IntVec3(c.x - 13, 0, c.z + 7),
-                new IntVec3(c.x + 13, 0, c.z - 7)
+                new IntVec3(rect.minX + 5, 0, rect.minZ + 5),
+                new IntVec3(rect.maxX - 5, 0, rect.minZ + 5),
+                new IntVec3(rect.minX + 5, 0, rect.maxZ - 5),
+                new IntVec3(rect.maxX - 5, 0, rect.maxZ - 5),
+                new IntVec3(c.x - 8, 0, c.z - 1),
+                new IntVec3(c.x + 8, 0, c.z + 1),
+                new IntVec3(c.x - 1, 0, c.z - 8),
+                new IntVec3(c.x + 1, 0, c.z + 8)
             };
+
+            if (tier >= MechanoidSettlementTier.HiveCluster)
+            {
+                spots.AddRange(new[]
+                {
+                    new IntVec3(rect.minX + 5, 0, c.z),
+                    new IntVec3(rect.maxX - 5, 0, c.z),
+                    new IntVec3(c.x, 0, rect.minZ + 5),
+                    new IntVec3(c.x, 0, rect.maxZ - 5),
+                    new IntVec3(c.x - 13, 0, c.z - 7),
+                    new IntVec3(c.x + 13, 0, c.z + 7)
+                });
+            }
+
+            if (tier == MechanoidSettlementTier.FortressCore)
+            {
+                spots.AddRange(new[]
+                {
+                    new IntVec3(c.x - 17, 0, c.z + 8),
+                    new IntVec3(c.x + 17, 0, c.z - 8),
+                    new IntVec3(c.x - 17, 0, c.z - 8),
+                    new IntVec3(c.x + 17, 0, c.z + 8),
+                    new IntVec3(rect.minX + 8, 0, rect.maxZ - 12),
+                    new IntVec3(rect.maxX - 8, 0, rect.maxZ - 12)
+                });
+            }
 
             return spots;
         }
 
-        private static void RingWithBarricades(Map map, Faction faction, IntVec3 center)
+        private static void RingWithBarricades(Map map, Faction faction, IntVec3 center, MechanoidSettlementTier tier)
         {
-            ThingDef barricade = DefDatabase<ThingDef>.GetNamedSilentFail("Barricade")
-                ?? DefDatabase<ThingDef>.GetNamedSilentFail("Sandbags");
+            ThingDef barricade = DefDatabase<ThingDef>.GetNamedSilentFail("Barricade") ?? DefDatabase<ThingDef>.GetNamedSilentFail("Sandbags");
             if (barricade == null)
                 return;
 
-            foreach (IntVec3 cell in GenRadial.RadialCellsAround(center, 2.2f, true))
+            foreach (IntVec3 cell in GenRadial.RadialCellsAround(center, tier == MechanoidSettlementTier.Outpost ? 2.0f : 2.5f, true))
             {
                 if (!cell.InBounds(map) || !cell.Standable(map) || cell == center)
                     continue;
-
-                if (Rand.Chance(0.45f))
+                if (Rand.Chance(tier == MechanoidSettlementTier.Outpost ? 0.35f : 0.55f))
                     SpawnBuilding(barricade, cell, map, faction, ThingDefOf.Steel);
+            }
+        }
+
+
+        private static ThingDef WallStuffForTier(MechanoidSettlementTier tier)
+        {
+            if (tier == MechanoidSettlementTier.FortressCore)
+                return DefDatabase<ThingDef>.GetNamedSilentFail("Uranium") ?? DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
+            if (tier == MechanoidSettlementTier.HiveCluster)
+                return DefDatabase<ThingDef>.GetNamedSilentFail("Plasteel") ?? ThingDefOf.Steel;
+            return ThingDefOf.Steel;
+        }
+
+        private static void ClearThingsAt(IntVec3 cell, Map map, bool clearPlants, bool clearBuildings)
+        {
+            List<Thing> things = cell.GetThingList(map).ToList();
+            foreach (Thing thing in things)
+            {
+                if (thing is Pawn)
+                    continue;
+                if (!clearPlants && thing.def.category == ThingCategory.Plant)
+                    continue;
+                if (!clearBuildings && thing.def.category == ThingCategory.Building)
+                    continue;
+                if (thing.def.destroyable)
+                    thing.Destroy(DestroyMode.Vanish);
+            }
+        }
+
+        private static void PlaceConduit(ThingDef conduit, IntVec3 cell, Map map, Faction faction)
+        {
+            if (conduit == null || !cell.InBounds(map))
+                return;
+
+            if (cell.GetThingList(map).Any(t => t.def == conduit))
+                return;
+
+            try
+            {
+                Thing thing = ThingMaker.MakeThing(conduit);
+                if (thing.def.CanHaveFaction && faction != null)
+                    thing.SetFaction(faction);
+                GenSpawn.Spawn(thing, cell, map);
+            }
+            catch
+            {
+                // Power conduits are decorative/supportive here. If a cell rejects one, skip it.
             }
         }
 
         private static void SpawnLoot(Map map, CellRect rect, int stackCount, int multiplier, MechanoidSettlementTier tier)
         {
-            List<string> names = new List<string>
+            List<string> names = new List<string>();
+            if (tier == MechanoidSettlementTier.Outpost)
             {
-                "Steel",
-                "Plasteel",
-                "ComponentIndustrial"
-            };
-
-            if (tier >= MechanoidSettlementTier.HiveCluster)
+                names.AddRange(new[] { "Steel", "Steel", "Plasteel", "ComponentIndustrial" });
+                if (Rand.Chance(0.25f)) names.Add("ComponentSpacer");
+            }
+            else if (tier == MechanoidSettlementTier.HiveCluster)
             {
-                names.AddRange(new[]
-                {
-                    "Uranium",
-                    "Gold",
-                    "ComponentSpacer",
-                    "SubcoreBasic",
-                    "SubcoreStandard"
-                });
+                names.AddRange(new[] { "Steel", "Plasteel", "Plasteel", "Uranium", "Gold", "ComponentIndustrial", "ComponentSpacer", "SubcoreBasic", "SubcoreStandard" });
             }
             else
             {
-                names.Add("ComponentSpacer");
+                names.AddRange(new[] { "Steel", "Plasteel", "Uranium", "Gold", "ComponentIndustrial", "ComponentSpacer", "ComponentSpacer", "SubcoreStandard", "SubcoreHigh" });
+                if (Rand.Chance(0.18f)) names.Add("MechSerumHealer");
+                if (Rand.Chance(0.07f)) names.Add("MechSerumResurrector");
             }
 
-            if (tier == MechanoidSettlementTier.FortressCore)
-            {
-                names.AddRange(new[]
-                {
-                    "SubcoreHigh"
-                });
-
-                if (Rand.Chance(0.12f))
-                    names.Add("MechSerumHealer");
-                if (Rand.Chance(0.04f))
-                    names.Add("MechSerumResurrector");
-            }
-
-            List<ThingDef> lootDefs = names
-                .Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name))
-                .Where(def => def != null)
-                .ToList();
-
+            List<ThingDef> lootDefs = names.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).ToList();
             if (lootDefs.Count == 0)
                 return;
 
-            CellRect lootArea = CellRect.CenteredOn(new IntVec3(rect.maxX - 8, 0, rect.maxZ - 7), 8, 7).ClipInsideMap(map);
-            List<IntVec3> cells = lootArea.Cells.Where(c => c.InBounds(map) && c.Standable(map)).ToList();
+            CellRect lootArea = CellRect.CenteredOn(new IntVec3(rect.maxX - 9, 0, rect.maxZ - 8), tier == MechanoidSettlementTier.Outpost ? 7 : 10, tier == MechanoidSettlementTier.Outpost ? 6 : 8).ClipInsideMap(map);
+            List<IntVec3> cells = lootArea.Cells.Where(c => c.InBounds(map) && c.Standable(map)).InRandomOrder().ToList();
             if (cells.Count == 0)
                 cells.Add(rect.CenterCell);
 
             for (int i = 0; i < stackCount; i++)
             {
                 ThingDef def = lootDefs[Rand.RangeInclusive(0, lootDefs.Count - 1)];
-                if (def.defName == "ComponentSpacer" && tier == MechanoidSettlementTier.Outpost && !Rand.Chance(0.35f))
-                    def = DefDatabase<ThingDef>.GetNamedSilentFail("ComponentIndustrial") ?? def;
-
                 Thing thing = ThingMaker.MakeThing(def);
-                thing.stackCount = LootStackCount(def, multiplier, tier);
-                GenPlace.TryPlaceThing(thing, cells[Rand.RangeInclusive(0, cells.Count - 1)], map, ThingPlaceMode.Near);
+                thing.stackCount = Mathf.Min(def.stackLimit, LootStackCount(def, multiplier, tier));
+                GenPlace.TryPlaceThing(thing, cells[i % cells.Count], map, ThingPlaceMode.Near);
             }
         }
 
         private static int LootStackCount(ThingDef def, int multiplier, MechanoidSettlementTier tier)
         {
-            int tierBoost = tier == MechanoidSettlementTier.FortressCore ? 2 : tier == MechanoidSettlementTier.HiveCluster ? 1 : 0;
             switch (def.defName)
             {
                 case "Steel":
-                    return Rand.RangeInclusive(120, 240) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(80, 160) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(180, 300) : Rand.RangeInclusive(300, 520)) * multiplier;
                 case "Plasteel":
-                    return Rand.RangeInclusive(25, 60) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(12, 28) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(35, 70) : Rand.RangeInclusive(70, 130)) * multiplier;
                 case "Uranium":
-                    return Rand.RangeInclusive(15, 40) * multiplier;
+                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(20, 45) : Rand.RangeInclusive(45, 90)) * multiplier;
                 case "Gold":
-                    return Rand.RangeInclusive(6, 22) * multiplier;
+                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(8, 18) : Rand.RangeInclusive(18, 45)) * multiplier;
                 case "ComponentIndustrial":
-                    return Rand.RangeInclusive(3, 7 + tierBoost) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(2, 5) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(5, 10) : Rand.RangeInclusive(8, 16)) * multiplier;
                 case "ComponentSpacer":
-                    return Rand.RangeInclusive(1, 3 + tierBoost) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? 1 : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(1, 3) : Rand.RangeInclusive(3, 7)) * multiplier;
                 case "SubcoreBasic":
                 case "SubcoreStandard":
                 case "SubcoreHigh":
@@ -1665,14 +2174,14 @@ namespace MechanoidSettlements
 
             List<Pawn> pawns = new List<Pawn>();
             List<PawnKindDef> bossKinds = BossPawnKindsForTier(tier, playerPoints);
-            int bossCount = tier == MechanoidSettlementTier.FortressCore ? Mathf.Clamp(Mathf.RoundToInt(playerPoints / 2200f), 1, 3) :
-                            tier == MechanoidSettlementTier.HiveCluster && playerPoints >= 1800f ? 1 : 0;
+            int bossCount = 0;
+            if (tier == MechanoidSettlementTier.FortressCore)
+                bossCount = Mathf.Clamp(Mathf.RoundToInt(playerPoints / 2500f), 1, 3);
+            else if (tier == MechanoidSettlementTier.HiveCluster && playerPoints >= 2200f)
+                bossCount = 1;
 
             for (int i = 0; i < bossCount && bossKinds.Count > 0; i++)
-            {
-                PawnKindDef kind = bossKinds[i % bossKinds.Count];
-                SpawnPawnOfKind(kind, faction, map, center, pawns, count + 10);
-            }
+                SpawnPawnOfKind(bossKinds[i % bossKinds.Count], faction, map, center, pawns, count + 8);
 
             for (int i = 0; i < count; i++)
             {
@@ -1701,57 +2210,31 @@ namespace MechanoidSettlements
 
         private static List<PawnKindDef> PawnKindsForTier(MechanoidSettlementTier tier, float playerPoints)
         {
-            List<string> names = new List<string>
+            List<string> names = new List<string>();
+            if (tier == MechanoidSettlementTier.Outpost)
             {
-                "Mech_Militor",
-                "Mech_Scyther",
-                "Mech_Lancer",
-                "Mech_Pikeman",
-                "Mech_Tesseron"
-            };
-
-            if (tier >= MechanoidSettlementTier.HiveCluster || playerPoints >= 1200f)
+                names.AddRange(new[] { "Mech_Militor", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman" });
+                if (playerPoints >= 1600f) names.Add("Mech_Tesseron");
+            }
+            else if (tier == MechanoidSettlementTier.HiveCluster)
             {
-                names.AddRange(new[]
-                {
-                    "Mech_CentipedeGunner",
-                    "Mech_CentipedeBlaster",
-                    "Mech_CentipedeBurner",
-                    "Mech_Tunneler",
-                    "Mech_Tesseron"
-                });
+                names.AddRange(new[] { "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner" });
+            }
+            else
+            {
+                names.AddRange(new[] { "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman" });
             }
 
-            if (tier >= MechanoidSettlementTier.FortressCore || playerPoints >= 2400f)
-            {
-                names.AddRange(new[]
-                {
-                    "Mech_Tunneler",
-                    "Mech_CentipedeGunner",
-                    "Mech_CentipedeBlaster",
-                    "Mech_CentipedeBurner"
-                });
-            }
-
-            return names
-                .Select(name => DefDatabase<PawnKindDef>.GetNamedSilentFail(name))
-                .Where(def => def != null)
-                .Distinct()
-                .ToList();
+            return names.Select(name => DefDatabase<PawnKindDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
         }
 
         private static List<PawnKindDef> BossPawnKindsForTier(MechanoidSettlementTier tier, float playerPoints)
         {
-            if (tier == MechanoidSettlementTier.Outpost && playerPoints < 2500f)
-                return new List<PawnKindDef>();
-
             List<string> names = new List<string>();
-            if (playerPoints >= 1800f || tier >= MechanoidSettlementTier.HiveCluster)
+            if (tier >= MechanoidSettlementTier.HiveCluster && playerPoints >= 2200f)
                 names.Add("Mech_Diabolus");
-            if (playerPoints >= 2600f || tier == MechanoidSettlementTier.FortressCore)
-                names.Add("Mech_Warqueen");
-            if (playerPoints >= 3600f || tier == MechanoidSettlementTier.FortressCore)
-                names.Add("Mech_Apocriton");
+            if (tier == MechanoidSettlementTier.FortressCore)
+                names.AddRange(new[] { "Mech_Diabolus", "Mech_Warqueen", "Mech_Apocriton" });
 
             return names.Select(name => DefDatabase<PawnKindDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
         }
@@ -1760,10 +2243,8 @@ namespace MechanoidSettlements
         {
             if (CellFinder.TryFindRandomCellNear(center, map, radius, c => c.Standable(map) && !c.Fogged(map), out IntVec3 result))
                 return result;
-
             if (CellFinder.TryFindRandomCell(map, c => c.Standable(map), out result))
                 return result;
-
             return center;
         }
 
@@ -1785,7 +2266,6 @@ namespace MechanoidSettlements
                     {
                         if (existingThing is Pawn)
                             continue;
-
                         if (existingThing.def.destroyable)
                             existingThing.Destroy(DestroyMode.Vanish);
                     }
@@ -1807,7 +2287,6 @@ namespace MechanoidSettlements
             }
         }
     }
-
     // ═══════════════════════════════════════════════════════════════════
     //  GAME COMPONENT — initializes mechanoid faction at game start
     // ═══════════════════════════════════════════════════════════════════

@@ -6,7 +6,7 @@
     <label>mechanoid collective</label>
     <description>A coordinated network of mechanoids that has established permanent territorial control. Unlike wandering mechanoid clusters, these units operate under a unified intelligence that directs expansion, resource extraction, and strategic aggression.</description>
 
-    <categoryTag>Outlander</categoryTag>
+    <categoryTag>Mechanoid</categoryTag>
     <fixedName>Mechanoid Collective</fixedName>
     <factionNameMaker>NamerFactionMechanoidSettlers</factionNameMaker>
     <settlementNameMaker>NamerSettlementMechanoid</settlementNameMaker>
@@ -16,13 +16,13 @@
     </colorSpectrum>
 
     <!-- Visible in the normal world-generation faction list.
-         requiredCountAtGameStart must stay 0, otherwise RimWorld treats it as a fixed faction instead of a configurable entry.
+         requiredCountAtGameStart stays 0 so the player can add it manually.
          C# fallback still creates the faction if worldgen omits it. -->
     <canMakeRandomly>true</canMakeRandomly>
     <requiredCountAtGameStart>0</requiredCountAtGameStart>
     <maxCountAtGameStart>1</maxCountAtGameStart>
     <settlementGenerationWeight>1.0</settlementGenerationWeight>
-    <settlementTexturePath>World/WorldObjects/MechanoidHiveCluster</settlementTexturePath>
+    <settlementTexturePath>World/WorldObjects/Tier2</settlementTexturePath>
 
     <naturalEnemy>true</naturalEnemy>
     <permanentEnemy>true</permanentEnemy>
@@ -31,17 +31,13 @@
     <canSiege>true</canSiege>
     <canStageAttacks>true</canStageAttacks>
     <canUseAvoidGrid>true</canUseAvoidGrid>
-    <!-- RimWorld only exposes normal humanlike-style factions in the worldgen faction picker.
-         The actual pawns are still mechanoids because pawnGroupMakers only contain mech PawnKindDefs. -->
-    <humanlikeFaction>true</humanlikeFaction>
+    <!-- Non-humanlike, like the vanilla mechanoid hive. -->
+    <humanlikeFaction>false</humanlikeFaction>
 
     <pawnSingular>mechanoid</pawnSingular>
     <pawnsPlural>mechanoids</pawnsPlural>
     <techLevel>Spacer</techLevel>
     <basicMemberKind>Mech_Lancer</basicMemberKind>
-    <backstoryCategories>
-      <li>Outlander</li>
-    </backstoryCategories>
     <factionIconPath>UI/Icons/Factions/FactionIconMechanoid</factionIconPath>
 
     <allowedArrivalTemperatureRange>
