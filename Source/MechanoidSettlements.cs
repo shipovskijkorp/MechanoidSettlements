@@ -651,6 +651,51 @@ namespace MechanoidSettlements
         }
     }
 
+
+
+    public static class MechanoidSettlementDefeatGuard
+    {
+        private static readonly HashSet<int> ProtectedMapIds = new HashSet<int>();
+        private static readonly HashSet<int> ProtectedTiles = new HashSet<int>();
+
+        public static void ProtectMap(Map map)
+        {
+            if (map == null)
+                return;
+
+            if (map.uniqueID >= 0)
+                ProtectedMapIds.Add(map.uniqueID);
+
+            if (map.Tile >= 0)
+                ProtectedTiles.Add(map.Tile);
+        }
+
+        public static void ProtectSettlement(Settlement settlement)
+        {
+            if (settlement == null)
+                return;
+
+            if (settlement.Tile >= 0)
+                ProtectedTiles.Add(settlement.Tile);
+        }
+
+        public static bool IsMechanoidSettlementMap(Map map)
+        {
+            if (map?.Parent is Settlement settlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                return true;
+
+            return map != null && (ProtectedMapIds.Contains(map.uniqueID) || ProtectedTiles.Contains(map.Tile));
+        }
+
+        public static bool IsMechanoidSettlementParent(MapParent parent)
+        {
+            if (parent is Settlement settlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                return true;
+
+            return parent != null && ProtectedTiles.Contains(parent.Tile);
+        }
+    }
+
     [HarmonyPatch(typeof(Settlement), nameof(Settlement.GetInspectString))]
     public static class Settlement_GetInspectString_MechanoidSettlersPatch
     {
@@ -673,10 +718,26 @@ namespace MechanoidSettlements
                 .Where(method => method.Name == "GenerateMap" && method.ReturnType == typeof(Map));
         }
 
+        public static void Prefix(object[] __args)
+        {
+            if (__args == null)
+                return;
+
+            foreach (object arg in __args)
+            {
+                if (arg is Settlement settlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                    MechanoidSettlementDefeatGuard.ProtectSettlement(settlement);
+                else if (arg is MapParent parent && MechanoidSettlementDefeatGuard.IsMechanoidSettlementParent(parent))
+                    MechanoidSettlementDefeatGuard.ProtectSettlement(parent as Settlement);
+            }
+        }
+
         public static void Postfix(Map __result)
         {
             if (__result == null || !MechanoidSettlementBaseGenerator.IsMechanoidSettlementMap(__result))
                 return;
+
+            MechanoidSettlementDefeatGuard.ProtectMap(__result);
 
             MapComponent_MechanoidSettlementContent comp = __result.GetComponent<MapComponent_MechanoidSettlementContent>();
             if (comp != null && comp.Generated)
@@ -735,14 +796,39 @@ namespace MechanoidSettlements
 
         public static bool Prefix(Settlement __instance, ref bool __result)
         {
-            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction))
+            if (!MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(__instance?.Faction) && !MechanoidSettlementDefeatGuard.IsMechanoidSettlementParent(__instance))
                 return true;
+
+            MechanoidSettlementDefeatGuard.ProtectSettlement(__instance);
 
             // Never let vanilla auto-remove mechanoid settlement maps. Vanilla Settlement cleanup is
             // tuned for human bases and can mark our custom generated site as defeated immediately
             // after entry. Mechanoid sites should stay until mod code explicitly decides otherwise.
             __result = false;
             return false;
+        }
+    }
+
+
+    [HarmonyPatch]
+    public static class MapParent_CheckRemoveMapNow_MechanoidSettlersPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return AccessTools.Method(typeof(MapParent), "CheckRemoveMapNow");
+        }
+
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static bool Prefix(MapParent __instance)
+        {
+            if (MechanoidSettlementDefeatGuard.IsMechanoidSettlementParent(__instance))
+                return false;
+
+            return true;
         }
     }
 
@@ -775,10 +861,13 @@ namespace MechanoidSettlements
 
             foreach (object arg in __args)
             {
-                if (arg is Settlement settlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                if (arg is Settlement settlement && (MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction) || MechanoidSettlementDefeatGuard.IsMechanoidSettlementParent(settlement)))
                     return false;
 
-                if (arg is Map map && map.Parent is Settlement mapSettlement && MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(mapSettlement.Faction))
+                if (arg is Map map && MechanoidSettlementDefeatGuard.IsMechanoidSettlementMap(map))
+                    return false;
+
+                if (arg is MapParent parent && MechanoidSettlementDefeatGuard.IsMechanoidSettlementParent(parent))
                     return false;
             }
 
@@ -1160,24 +1249,9 @@ namespace MechanoidSettlements
 
         public int TryEnsureTierClusterNearPlayerSettlement(int playerTile)
         {
-            if (playerTile < 0)
-                return 0;
-
-            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
-            if (faction == null)
-                return 0;
-
-            RegisterExistingWorldSettlements();
-
-            int spawned = 0;
-            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.Outpost, 4, 8, 4))
-                spawned++;
-            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.HiveCluster, 12, 22, 7))
-                spawned++;
-            if (TrySpawnTierNearPlayerSettlement(playerTile, MechanoidSettlementTier.FortressCore, 24, 42, 10))
-                spawned++;
-
-            return spawned;
+            // Disabled by design: mechanoid settlements should not be force-spawned around
+            // every player settlement. World generation, incidents, and expansion handle spawning.
+            return 0;
         }
 
         private bool TrySpawnTierNearPlayerSettlement(int playerTile, MechanoidSettlementTier tier, int minRadius, int maxRadius, int minDistanceToOther)
@@ -1908,9 +1982,20 @@ namespace MechanoidSettlements
             float strengthScale = Mathf.Clamp(playerPoints / 1000f, 0.85f, 3.5f);
             float tierThreat = settings.ThreatMultiplier;
             int pawnCount = Mathf.RoundToInt(Rand.RangeInclusive(settings.PawnMin, settings.PawnMax) * Mathf.Clamp(strengthScale * tierThreat, 0.85f, 3.0f));
+            if (tier == MechanoidSettlementTier.FortressCore)
+                pawnCount = Mathf.RoundToInt(pawnCount * 1.2f);
+            else
+                pawnCount = Mathf.RoundToInt(pawnCount * 1.4f);
+
             int turretCount = Mathf.RoundToInt(settings.TurretBase * Mathf.Clamp(strengthScale, 0.9f, 2.0f));
             int lootMultiplier = Mathf.Clamp(settings.LootMultiplier + Mathf.FloorToInt((strengthScale - 1f) * 0.6f), settings.LootMultiplier, settings.LootMultiplier + 2);
             int lootStacks = Mathf.Clamp(settings.LootStacks + Mathf.RoundToInt((strengthScale - 1f) * 0.8f), settings.LootStacks, settings.LootStacks + 3);
+            if (tier == MechanoidSettlementTier.FortressCore)
+            {
+                // T3 resource loot was previously cut hard; bring it back up by x2 without restoring the old overloot.
+                lootMultiplier = 2;
+                lootStacks = Mathf.Clamp(lootStacks, 5, 7);
+            }
 
             IntVec3 center = FindSafeCenter(map);
             int width = Mathf.Min(map.Size.x - 30, settings.Width);
@@ -2070,8 +2155,8 @@ namespace MechanoidSettlements
                         PawnMin = 18,
                         PawnMax = 28,
                         TurretBase = 13,
-                        LootStacks = 10,
-                        LootMultiplier = 3,
+                        LootStacks = 6,
+                        LootMultiplier = 2,
                         ThreatMultiplier = 2.35f,
                         LogName = "T3 Fortress Core"
                     };
@@ -2116,6 +2201,7 @@ namespace MechanoidSettlements
                     continue;
 
                 ClearThingsAt(cell, map, clearPlants: true, clearBuildings: true);
+                ClearRoofAndMarkNoRoof(cell, map);
 
                 if (exterior != null)
                     map.terrainGrid.SetTerrain(cell, exterior);
@@ -2172,7 +2258,7 @@ namespace MechanoidSettlements
                     if (!border)
                         continue;
 
-                    if (layer == 0 && IsGateCell(cell, shell, tier))
+                    if (IsGateCell(cell, shell, tier))
                         SpawnBuilding(door, cell, map, faction, wallStuff);
                     else
                         SpawnBuilding(wall, cell, map, faction, wallStuff);
@@ -2496,6 +2582,26 @@ namespace MechanoidSettlements
             return ThingDefOf.Steel;
         }
 
+
+        private static void ClearRoofAndMarkNoRoof(IntVec3 cell, Map map)
+        {
+            if (map == null || !cell.InBounds(map))
+                return;
+
+            try
+            {
+                map.roofGrid.SetRoof(cell, null);
+            }
+            catch { }
+
+            try
+            {
+                if (map.areaManager?.NoRoof != null)
+                    map.areaManager.NoRoof[cell] = true;
+            }
+            catch { }
+        }
+
         private static void ClearThingsAt(IntVec3 cell, Map map, bool clearPlants, bool clearBuildings)
         {
             List<Thing> things = cell.GetThingList(map).ToList();
@@ -2617,27 +2723,34 @@ namespace MechanoidSettlements
             }
             else
             {
-                names.AddRange(new[] { "Steel", "Plasteel", "Uranium", "Gold", "ComponentIndustrial", "ComponentSpacer", "ComponentSpacer", "SubcoreStandard", "SubcoreHigh" });
-                if (Rand.Chance(0.18f)) names.Add("MechSerumHealer");
-                if (Rand.Chance(0.07f)) names.Add("MechSerumResurrector");
+                // T3 resource loot was intentionally cut down: fewer stacks, no scaling multiplier,
+                // and much smaller component stacks. The special reward table below carries the rare prizes.
+                names.AddRange(new[] { "Steel", "Plasteel", "Uranium", "Gold", "ComponentIndustrial", "ComponentSpacer", "SubcoreStandard", "SubcoreHigh" });
+                if (Rand.Chance(0.08f)) names.Add("MechSerumHealer");
+                if (Rand.Chance(0.03f)) names.Add("MechSerumResurrector");
             }
 
             List<ThingDef> lootDefs = names.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).ToList();
-            if (lootDefs.Count == 0)
-                return;
-
             CellRect lootArea = CellRect.CenteredOn(new IntVec3(rect.maxX - 9, 0, rect.maxZ - 8), tier == MechanoidSettlementTier.Outpost ? 7 : 10, tier == MechanoidSettlementTier.Outpost ? 6 : 8).ClipInsideMap(map);
             List<IntVec3> cells = lootArea.Cells.Where(c => c.InBounds(map) && c.Standable(map)).InRandomOrder().ToList();
             if (cells.Count == 0)
                 cells.Add(rect.CenterCell);
 
-            for (int i = 0; i < stackCount; i++)
+            if (lootDefs.Count > 0)
             {
-                ThingDef def = lootDefs[Rand.RangeInclusive(0, lootDefs.Count - 1)];
-                Thing thing = ThingMaker.MakeThing(def);
-                thing.stackCount = Mathf.Min(def.stackLimit, LootStackCount(def, multiplier, tier));
-                GenPlace.TryPlaceThing(thing, cells[i % cells.Count], map, ThingPlaceMode.Near);
+                for (int i = 0; i < stackCount; i++)
+                {
+                    ThingDef def = lootDefs[Rand.RangeInclusive(0, lootDefs.Count - 1)];
+                    Thing thing = MakeLootThing(def);
+                    if (thing == null)
+                        continue;
+
+                    thing.stackCount = Mathf.Min(def.stackLimit, LootStackCount(def, multiplier, tier));
+                    GenPlace.TryPlaceThing(thing, cells[i % cells.Count], map, ThingPlaceMode.Near);
+                }
             }
+
+            SpawnSpecialRewardLoot(map, cells, tier);
         }
 
         private static int LootStackCount(ThingDef def, int multiplier, MechanoidSettlementTier tier)
@@ -2645,17 +2758,17 @@ namespace MechanoidSettlements
             switch (def.defName)
             {
                 case "Steel":
-                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(80, 160) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(180, 300) : Rand.RangeInclusive(300, 520)) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(80, 160) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(180, 300) : Rand.RangeInclusive(160, 260)) * multiplier;
                 case "Plasteel":
-                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(12, 28) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(35, 70) : Rand.RangeInclusive(70, 130)) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(12, 28) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(35, 70) : Rand.RangeInclusive(30, 55)) * multiplier;
                 case "Uranium":
-                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(20, 45) : Rand.RangeInclusive(45, 90)) * multiplier;
+                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(20, 45) : Rand.RangeInclusive(18, 35)) * multiplier;
                 case "Gold":
-                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(8, 18) : Rand.RangeInclusive(18, 45)) * multiplier;
+                    return (tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(8, 18) : Rand.RangeInclusive(8, 18)) * multiplier;
                 case "ComponentIndustrial":
-                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(2, 5) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(5, 10) : Rand.RangeInclusive(8, 16)) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? Rand.RangeInclusive(2, 5) : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(5, 10) : Rand.RangeInclusive(4, 8)) * multiplier;
                 case "ComponentSpacer":
-                    return (tier == MechanoidSettlementTier.Outpost ? 1 : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(1, 3) : Rand.RangeInclusive(3, 7)) * multiplier;
+                    return (tier == MechanoidSettlementTier.Outpost ? 1 : tier == MechanoidSettlementTier.HiveCluster ? Rand.RangeInclusive(1, 3) : Rand.RangeInclusive(2, 4)) * multiplier;
                 case "SubcoreBasic":
                 case "SubcoreStandard":
                 case "SubcoreHigh":
@@ -2664,6 +2777,173 @@ namespace MechanoidSettlements
                     return 1;
             }
         }
+
+        private static void SpawnSpecialRewardLoot(Map map, List<IntVec3> cells, MechanoidSettlementTier tier)
+        {
+            if (map == null || cells == null || cells.Count == 0)
+                return;
+
+            if (tier == MechanoidSettlementTier.FortressCore)
+            {
+                SpawnGuaranteedRewardSet(map, cells, SpacerWeaponDefs(), T3ArmorDefs());
+                return;
+            }
+
+            if (tier == MechanoidSettlementTier.HiveCluster)
+            {
+                SpawnGuaranteedRewardSet(map, cells, IndustrialWeaponDefs().ToList(), T2ArmorDefs());
+            }
+        }
+
+        private static void SpawnGuaranteedRewardSet(Map map, List<IntVec3> cells, List<ThingDef> weaponPool, List<ThingDef> armorPool)
+        {
+            List<ThingDef> rewards = new List<ThingDef>();
+
+            ThingDef guaranteedWeapon = RandomDefFrom(weaponPool);
+            ThingDef guaranteedArmor = RandomDefFrom(armorPool);
+            if (guaranteedWeapon != null)
+                rewards.Add(guaranteedWeapon);
+            if (guaranteedArmor != null)
+                rewards.Add(guaranteedArmor);
+
+            List<ThingDef> mixedPool = new List<ThingDef>();
+            if (weaponPool != null)
+                mixedPool.AddRange(weaponPool);
+            if (armorPool != null)
+                mixedPool.AddRange(armorPool);
+            mixedPool = mixedPool.Where(def => def != null).Distinct().ToList();
+
+            if (Rand.Chance(0.50f))
+            {
+                ThingDef extra = RandomDefFrom(mixedPool);
+                if (extra != null)
+                    rewards.Add(extra);
+            }
+            if (Rand.Chance(0.25f))
+            {
+                ThingDef extra = RandomDefFrom(mixedPool);
+                if (extra != null)
+                    rewards.Add(extra);
+            }
+
+            for (int i = 0; i < rewards.Count; i++)
+            {
+                Thing thing = MakeLootThing(rewards[i]);
+                if (thing == null)
+                    continue;
+
+                thing.stackCount = 1;
+                GenPlace.TryPlaceThing(thing, cells[(i + Rand.Range(0, cells.Count)) % cells.Count], map, ThingPlaceMode.Near);
+            }
+        }
+
+        private static ThingDef RandomDefFrom(List<ThingDef> defs)
+        {
+            if (defs == null || defs.Count == 0)
+                return null;
+            return defs.Where(def => def != null).Distinct().RandomElementWithFallback(null);
+        }
+
+        private static List<ThingDef> T3ArmorDefs()
+        {
+            string[] names =
+            {
+                "Apparel_PowerArmor",
+                "Apparel_ArmorMarine",
+                "Apparel_ArmorCataphract"
+            };
+            return names.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
+        }
+
+        private static List<ThingDef> T2ArmorDefs()
+        {
+            string[] names =
+            {
+                "Apparel_ArmorRecon",
+                "Apparel_PowerArmor",
+                "Apparel_ArmorMarine"
+            };
+            return names.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
+        }
+
+        private static List<ThingDef> SpacerWeaponDefs()
+        {
+            List<ThingDef> result = new List<ThingDef>();
+            string[] preferred =
+            {
+                "Gun_ChargeLance",
+                "Gun_ChargeRifle"
+            };
+
+            result.AddRange(preferred.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null));
+
+            try
+            {
+                result.AddRange(DefDatabase<ThingDef>.AllDefs
+                    .Where(def => def != null && def.IsWeapon && def.techLevel == TechLevel.Spacer)
+                    .Where(def => !def.destroyOnDrop && def.category == ThingCategory.Item));
+            }
+            catch { }
+
+            return result.Where(def => def != null).Distinct().ToList();
+        }
+
+        private static IEnumerable<ThingDef> IndustrialWeaponDefs()
+        {
+            try
+            {
+                return DefDatabase<ThingDef>.AllDefs
+                    .Where(def => def != null && def.IsWeapon && def.techLevel == TechLevel.Industrial)
+                    .Where(def => !def.destroyOnDrop && def.category == ThingCategory.Item)
+                    .ToList();
+            }
+            catch
+            {
+                string[] fallback =
+                {
+                    "Gun_AssaultRifle",
+                    "Gun_HeavySMG",
+                    "Gun_LMG",
+                    "Gun_SniperRifle",
+                    "Gun_ChainShotgun",
+                    "Gun_MachinePistol",
+                    "Gun_Autopistol",
+                    "Gun_BoltActionRifle"
+                };
+                return fallback.Select(name => DefDatabase<ThingDef>.GetNamedSilentFail(name)).Where(def => def != null).ToList();
+            }
+        }
+
+        private static Thing MakeLootThing(ThingDef def)
+        {
+            if (def == null)
+                return null;
+
+            ThingDef stuff = null;
+            try
+            {
+                if (def.MadeFromStuff)
+                    stuff = GenStuff.DefaultStuffFor(def);
+            }
+            catch { }
+
+            try
+            {
+                return ThingMaker.MakeThing(def, stuff);
+            }
+            catch
+            {
+                try
+                {
+                    return ThingMaker.MakeThing(def);
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+        }
+
 
         private static void SpawnMechanoids(Map map, Faction faction, IntVec3 center, MechanoidSettlementTier tier, int count, float playerPoints)
         {
@@ -2675,15 +2955,7 @@ namespace MechanoidSettlements
             }
 
             List<Pawn> pawns = new List<Pawn>();
-            List<PawnKindDef> bossKinds = BossPawnKindsForTier(tier, playerPoints);
-            int bossCount = 0;
-            if (tier == MechanoidSettlementTier.FortressCore)
-                bossCount = Mathf.Clamp(Mathf.RoundToInt(playerPoints / 2500f), 1, 3);
-            else if (tier == MechanoidSettlementTier.HiveCluster && playerPoints >= 2200f)
-                bossCount = 1;
-
-            for (int i = 0; i < bossCount && bossKinds.Count > 0; i++)
-                SpawnPawnOfKind(bossKinds[i % bossKinds.Count], faction, map, center, pawns, count + 8);
+            SpawnMandatoryBosses(map, faction, center, tier, pawns, count + 10);
 
             for (int i = 0; i < count; i++)
             {
@@ -2695,8 +2967,29 @@ namespace MechanoidSettlements
                 LordMaker.MakeNewLord(faction, new LordJob_AssaultColony(faction), map, pawns);
         }
 
+        private static void SpawnMandatoryBosses(Map map, Faction faction, IntVec3 center, MechanoidSettlementTier tier, List<Pawn> pawns, int radius)
+        {
+            if (tier == MechanoidSettlementTier.FortressCore)
+            {
+                SpawnPawnOfKind(DefDatabase<PawnKindDef>.GetNamedSilentFail("Mech_Warqueen"), faction, map, center, pawns, radius);
+                SpawnPawnOfKind(DefDatabase<PawnKindDef>.GetNamedSilentFail("Mech_Apocriton"), faction, map, center, pawns, radius);
+                return;
+            }
+
+            if (tier == MechanoidSettlementTier.HiveCluster)
+            {
+                List<PawnKindDef> bosses = BossPawnKindsForTier(tier, 999999f);
+                if (bosses.Count > 0)
+                    SpawnPawnOfKind(bosses.RandomElement(), faction, map, center, pawns, radius);
+            }
+        }
+
+
         private static void SpawnPawnOfKind(PawnKindDef kind, Faction faction, Map map, IntVec3 center, List<Pawn> pawns, int radius)
         {
+            if (kind == null)
+                return;
+
             try
             {
                 Pawn pawn = PawnGenerator.GeneratePawn(kind, faction);
@@ -2733,13 +3026,12 @@ namespace MechanoidSettlements
         private static List<PawnKindDef> BossPawnKindsForTier(MechanoidSettlementTier tier, float playerPoints)
         {
             List<string> names = new List<string>();
-            if (tier >= MechanoidSettlementTier.HiveCluster && playerPoints >= 2200f)
-                names.Add("Mech_Diabolus");
-            if (tier == MechanoidSettlementTier.FortressCore)
+            if (tier >= MechanoidSettlementTier.HiveCluster)
                 names.AddRange(new[] { "Mech_Diabolus", "Mech_Warqueen", "Mech_Apocriton" });
 
             return names.Select(name => DefDatabase<PawnKindDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();
         }
+
 
         private static IntVec3 FindSpawnCellNear(IntVec3 center, Map map, int radius)
         {
@@ -2817,13 +3109,8 @@ namespace MechanoidSettlements
         public override void GameComponentTick()
         {
             base.GameComponentTick();
-
-            ticksUntilNextPlayerSettlementCheck--;
-            if (ticksUntilNextPlayerSettlementCheck > 0)
-                return;
-
-            ticksUntilNextPlayerSettlementCheck = 2500;
-            ProcessPlayerSettlementProximitySpawns(sendLetter: true);
+            // Nearby forced settlement spawning was removed. It could repeatedly scan world tiles
+            // and spam logs on maps where no valid nearby cells existed.
         }
 
         private void TryInitialSpawn()
@@ -2840,7 +3127,6 @@ namespace MechanoidSettlements
                 return;
 
             comp.RegisterExistingWorldSettlements();
-            ProcessPlayerSettlementProximitySpawns(sendLetter: true);
         }
 
         private int ProcessPlayerSettlementProximitySpawns(bool sendLetter)
