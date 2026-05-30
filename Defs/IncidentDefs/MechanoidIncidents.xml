@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <IncidentDef>
+    <defName>MechanoidSettlement_SpawnOutpost</defName>
+    <label>mechanoid outpost detected</label>
+    <letterLabel>Mechanoid outpost detected</letterLabel>
+    <letterText>Our long-range sensors have detected a mechanoid outpost establishing itself on the world map. Mechanoids appear to be constructing infrastructure at this location. If left alone, the installation may grow into a larger hive complex.
+
+The mechanoid faction now has a persistent presence on this world. Expect increased raid activity originating from this location.</letterText>
+    <letterDef>ThreatBig</letterDef>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidFoundSettlement</workerClass>
+    <baseChance>1.5</baseChance>
+    <minRefireDays>30</minRefireDays>
+    <minThreatPoints>300</minThreatPoints>
+  </IncidentDef>
+
+  <IncidentDef>
+    <defName>MechanoidSettlement_SettlementGrows</defName>
+    <label>mechanoid settlement expands</label>
+    <letterLabel>Mechanoid settlement expands</letterLabel>
+    <letterText>A mechanoid settlement near your colony has expanded and upgraded its infrastructure. The mechanoid presence in this region has grown stronger.
+
+Expect more frequent and larger raids from this upgraded installation.</letterText>
+    <letterDef>ThreatBig</letterDef>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidUpgradeSettlement</workerClass>
+    <baseChance>0</baseChance>
+  </IncidentDef>
+
+  <IncidentDef>
+    <defName>MechanoidSettlement_RaidFromSettlement</defName>
+    <label>mechanoid assault from settlement</label>
+    <letterLabel>Mechanoid assault!</letterLabel>
+    <letterText>Mechanoids are launching a coordinated assault from their nearby settlement! The attack force has been assembled at the mechanoid installation and is moving toward your colony.</letterText>
+    <letterDef>ThreatBig</letterDef>
+    <category>ThreatBig</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidSettlementRaid</workerClass>
+    <baseChance>2.5</baseChance>
+    <minRefireDays>5</minRefireDays>
+    <minThreatPoints>200</minThreatPoints>
+  </IncidentDef>
+
+</Defs>

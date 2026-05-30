@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <FactionDef>
+    <defName>MechanoidSettlers</defName>
+    <label>mechanoid collective</label>
+    <description>A coordinated network of mechanoids that has established permanent territorial control. Unlike wandering mechanoid clusters, these units operate under a unified intelligence that directs expansion, resource extraction, and strategic aggression.</description>
+
+    <categoryTag>Outlander</categoryTag>
+    <fixedName>Mechanoid Collective</fixedName>
+    <factionNameMaker>NamerFactionMechanoidSettlers</factionNameMaker>
+    <settlementNameMaker>NamerSettlementMechanoid</settlementNameMaker>
+    <colorSpectrum>
+      <li>(0.4, 0.7, 0.4)</li>
+      <li>(0.2, 0.9, 0.3)</li>
+    </colorSpectrum>
+
+    <!-- Visible in the normal world-generation faction list.
+         requiredCountAtGameStart must stay 0, otherwise RimWorld treats it as a fixed faction instead of a configurable entry.
+         C# fallback still creates the faction if worldgen omits it. -->
+    <canMakeRandomly>true</canMakeRandomly>
+    <requiredCountAtGameStart>0</requiredCountAtGameStart>
+    <maxCountAtGameStart>1</maxCountAtGameStart>
+    <settlementGenerationWeight>1.0</settlementGenerationWeight>
+    <settlementTexturePath>World/WorldObjects/MechanoidHiveCluster</settlementTexturePath>
+
+    <naturalEnemy>true</naturalEnemy>
+    <permanentEnemy>true</permanentEnemy>
+    <hostileToFactionlessHumanlikes>true</hostileToFactionlessHumanlikes>
+    <autoFlee>false</autoFlee>
+    <canSiege>true</canSiege>
+    <canStageAttacks>true</canStageAttacks>
+    <canUseAvoidGrid>true</canUseAvoidGrid>
+    <!-- RimWorld only exposes normal humanlike-style factions in the worldgen faction picker.
+         The actual pawns are still mechanoids because pawnGroupMakers only contain mech PawnKindDefs. -->
+    <humanlikeFaction>true</humanlikeFaction>
+
+    <pawnSingular>mechanoid</pawnSingular>
+    <pawnsPlural>mechanoids</pawnsPlural>
+    <techLevel>Spacer</techLevel>
+    <basicMemberKind>Mech_Lancer</basicMemberKind>
+    <backstoryCategories>
+      <li>Outlander</li>
+    </backstoryCategories>
+    <factionIconPath>UI/Icons/Factions/FactionIconMechanoid</factionIconPath>
+
+    <allowedArrivalTemperatureRange>
+      <min>-100</min>
+      <max>100</max>
+    </allowedArrivalTemperatureRange>
+
+    <pawnGroupMakers>
+      <li>
+        <kindDef>Combat</kindDef>
+        <commonality>1</commonality>
+        <options>
+          <Mech_Scyther>10</Mech_Scyther>
+          <Mech_Pikeman>8</Mech_Pikeman>
+          <Mech_Lancer>8</Mech_Lancer>
+          <Mech_CentipedeGunner>4</Mech_CentipedeGunner>
+          <Mech_CentipedeBlaster>3</Mech_CentipedeBlaster>
+        </options>
+      </li>
+      <li>
+        <kindDef>Settlement</kindDef>
+        <commonality>1</commonality>
+        <options>
+          <Mech_Scyther>10</Mech_Scyther>
+          <Mech_Pikeman>8</Mech_Pikeman>
+          <Mech_Lancer>8</Mech_Lancer>
+          <Mech_CentipedeGunner>4</Mech_CentipedeGunner>
+          <Mech_CentipedeBlaster>3</Mech_CentipedeBlaster>
+        </options>
+      </li>
+    </pawnGroupMakers>
+
+    <maxPawnCostPerTotalPointsCurve>
+      <points>
+        <li>(0, 50)</li>
+        <li>(300, 150)</li>
+        <li>(800, 300)</li>
+        <li>(2000, 600)</li>
+        <li>(5000, 1000)</li>
+      </points>
+    </maxPawnCostPerTotalPointsCurve>
+
+    <raidCommonalityFromPointsCurve>
+      <points>
+        <li>(0, 0)</li>
+        <li>(300, 1)</li>
+        <li>(10000, 1)</li>
+      </points>
+    </raidCommonalityFromPointsCurve>
+
+    <raidLootValueFromPointsCurve>
+      <points>
+        <li>(0, 0)</li>
+        <li>(1000, 250)</li>
+        <li>(5000, 750)</li>
+        <li>(10000, 1200)</li>
+      </points>
+    </raidLootValueFromPointsCurve>
+  </FactionDef>
+
+</Defs>

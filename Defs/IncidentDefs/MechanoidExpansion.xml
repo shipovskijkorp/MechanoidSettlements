@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <IncidentDef>
+    <defName>MechanoidSettlementFounded</defName>
+    <label>mechanoid settlement founded</label>
+    <letterLabel>Mechanoid settlement founded</letterLabel>
+    <letterText>Orbital scans have detected a new mechanoid installation. The collective is expanding its territorial presence. Expect increased raiding activity from this location.</letterText>
+    <letterDef>ThreatSmall</letterDef>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidFoundSettlement</workerClass>
+    <baseChance>1.0</baseChance>
+    <minRefireDays>20</minRefireDays>
+    <earliestDay>60</earliestDay>
+  </IncidentDef>
+
+  <IncidentDef>
+    <defName>MechanoidSettlementUpgraded</defName>
+    <label>mechanoid settlement upgraded</label>
+    <letterLabel>Mechanoid settlement upgraded</letterLabel>
+    <letterText>A nearby mechanoid installation has grown significantly. It will now send larger and more frequent raiding parties.</letterText>
+    <letterDef>ThreatBig</letterDef>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidUpgradeSettlement</workerClass>
+    <baseChance>0.5</baseChance>
+    <minRefireDays>45</minRefireDays>
+    <earliestDay>120</earliestDay>
+  </IncidentDef>
+
+  <IncidentDef>
+    <defName>MechanoidSettlementRaid</defName>
+    <label>mechanoid settlement raid</label>
+    <letterLabel>Raid from mechanoid settlement</letterLabel>
+    <letterText>A coordinated strike force has departed from a nearby mechanoid settlement and is moving toward your colony. This is a directed military operation from the Mechanoid Collective.</letterText>
+    <letterDef>ThreatBig</letterDef>
+    <category>ThreatBig</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MechanoidSettlements.IncidentWorker_MechanoidSettlementRaid</workerClass>
+    <baseChance>1.5</baseChance>
+    <minRefireDays>15</minRefireDays>
+    <earliestDay>90</earliestDay>
+    <minThreatPoints>300</minThreatPoints>
+  </IncidentDef>
+
+</Defs>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <WorldObjectDef>
+    <defName>MechanoidScoutOutpost</defName>
+    <label>mechanoid scout outpost</label>
+    <description>A small forward position established by mechanoids. A handful of combat units guard prefabricated sensor arrays and resource extractors. These outposts are staging grounds for larger operations.</description>
+    <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
+    <texture>World/WorldObjects/MechanoidOutpost</texture>
+    <expandingIconTexture>World/WorldObjects/MechanoidOutpost</expandingIconTexture>
+    <selectable>true</selectable>
+    <canHaveFaction>true</canHaveFaction>
+  </WorldObjectDef>
+
+  <WorldObjectDef>
+    <defName>MechanoidHiveCluster</defName>
+    <label>mechanoid hive cluster</label>
+    <description>A fortified mechanoid settlement built around a central coordinator node. Steel walls, automated turrets, and dozens of combat mechanoids make this a formidable target. Contains significant quantities of components, steel, plasteel, and advanced technology.</description>
+    <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
+    <texture>World/WorldObjects/MechanoidHiveCluster</texture>
+    <expandingIconTexture>World/WorldObjects/MechanoidHiveCluster</expandingIconTexture>
+    <selectable>true</selectable>
+    <canHaveFaction>true</canHaveFaction>
+  </WorldObjectDef>
+
+  <WorldObjectDef>
+    <defName>MechanoidFortressCore</defName>
+    <label>mechanoid fortress core</label>
+    <description>The most advanced mechanoid installation known to exist on this rimworld. An ancient superintelligence directs swarms of mechanoids from deep within this armored complex. Attacking is suicidal for most colonies — but the rewards are extraordinary.</description>
+    <worldObjectClass>MechanoidSettlements.MechanoidSettlementSite</worldObjectClass>
+    <texture>World/WorldObjects/MechanoidFortress</texture>
+    <expandingIconTexture>World/WorldObjects/MechanoidFortress</expandingIconTexture>
+    <selectable>true</selectable>
+    <canHaveFaction>true</canHaveFaction>
+  </WorldObjectDef>
+
+</Defs>

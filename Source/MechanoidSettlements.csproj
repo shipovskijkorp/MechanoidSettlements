@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>MechanoidSettlements</AssemblyName>
+    <RootNamespace>MechanoidSettlements</RootNamespace>
+    <OutputPath>../Assemblies/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RimWorldPath Condition="'$(RimWorldPath)' == ''">$(RIMWORLD_PATH)</RimWorldPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RimWorldPath)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">
+    <RimWorldPath>C:\Program Files (x86)\Steam\steamapps\common\RimWorld</RimWorldPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RimWorldPath)' == '' And $([MSBuild]::IsOSPlatform('Linux'))">
+    <RimWorldPath>$(HOME)/.local/share/Steam/steamapps/common/RimWorld</RimWorldPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RimWorldPath)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">
+    <RimWorldPath>$(HOME)/Library/Application Support/Steam/steamapps/common/RimWorld</RimWorldPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <RimWorldDataFolder>RimWorldWin64_Data</RimWorldDataFolder>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <RimWorldDataFolder>RimWorldLinux_Data</RimWorldDataFolder>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <RimWorldDataFolder>RimWorldMac_Data</RimWorldDataFolder>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RimWorldManagedPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(RimWorldPath)\$(RimWorldDataFolder)\Managed</RimWorldManagedPath>
+    <RimWorldManagedPath Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(RimWorldPath)/$(RimWorldDataFolder)/Managed</RimWorldManagedPath>
+    <RimWorldAssemblyPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(RimWorldManagedPath)\Assembly-CSharp.dll</RimWorldAssemblyPath>
+    <RimWorldAssemblyPath Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(RimWorldManagedPath)/Assembly-CSharp.dll</RimWorldAssemblyPath>
+    <UseLocalRimWorld Condition="Exists('$(RimWorldAssemblyPath)')">true</UseLocalRimWorld>
+    <UseLocalRimWorld Condition="!Exists('$(RimWorldAssemblyPath)')">false</UseLocalRimWorld>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(UseLocalRimWorld)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))">
+    <Reference Include="Assembly-CSharp" Private="false">
+      <HintPath>$(RimWorldManagedPath)\Assembly-CSharp.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule" Private="false">
+      <HintPath>$(RimWorldManagedPath)\UnityEngine.CoreModule.dll</HintPath>
+    </Reference>
+    <Reference Include="0Harmony" Private="false">
+      <HintPath>$(RimWorldManagedPath)\0Harmony.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalRimWorld)' == 'true' And !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Reference Include="Assembly-CSharp" Private="false">
+      <HintPath>$(RimWorldManagedPath)/Assembly-CSharp.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule" Private="false">
+      <HintPath>$(RimWorldManagedPath)/UnityEngine.CoreModule.dll</HintPath>
+    </Reference>
+    <Reference Include="0Harmony" Private="false">
+      <HintPath>$(RimWorldManagedPath)/0Harmony.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalRimWorld)' == 'false'">
+    <PackageReference Include="Krafs.Rimworld.Ref" Version="1.6.*" />
+    <PackageReference Include="Lib.Harmony" Version="2.*" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The archive contains two competing implementations.
+         Build the monolithic implementation only; the split draft files stay in the tree but are not compiled. -->
+    <Compile Include="MechanoidSettlements.cs" />
+  </ItemGroup>
+</Project>

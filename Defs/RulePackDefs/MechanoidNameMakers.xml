@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <!-- Minimal deterministic name makers. The previous FactionDef had no name maker,
+       which made FactionGenerator crash during world generation before the faction
+       could be added to FactionManager. -->
+  <RulePackDef>
+    <defName>NamerFactionMechanoidSettlers</defName>
+    <rulePack>
+      <rulesStrings>
+        <li>r_name->Mechanoid Collective</li>
+      </rulesStrings>
+    </rulePack>
+  </RulePackDef>
+
+  <RulePackDef>
+    <defName>NamerSettlementMechanoid</defName>
+    <rulePack>
+      <rulesStrings>
+        <li>r_name->Mechanoid Outpost</li>
+        <li>r_name->Mechanoid Hive</li>
+        <li>r_name->Mechanoid Node</li>
+        <li>r_name->Mechanoid Relay</li>
+        <li>r_name->Mechanoid Fortress</li>
+      </rulesStrings>
+    </rulePack>
+  </RulePackDef>
+
+</Defs>

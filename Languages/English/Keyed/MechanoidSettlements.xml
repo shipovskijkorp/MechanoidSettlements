@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <MS_SettlementFounded>Mechanoid settlement founded</MS_SettlementFounded>
+  <MS_SettlementFoundedDesc>Sensors have detected a new mechanoid installation on the world map. The Mechanoid Collective is expanding its territorial presence. Expect increased raiding activity originating from this location.</MS_SettlementFoundedDesc>
+  <MS_SettlementUpgraded>Mechanoid settlement upgraded</MS_SettlementUpgraded>
+  <MS_SettlementUpgradedDesc>A mechanoid installation in your region has expanded to tier: {0}. The collective is growing stronger. Raids from this location will be larger and more frequent.</MS_SettlementUpgradedDesc>
+  <MS_InitialSettlements>Mechanoid presence detected</MS_InitialSettlements>
+  <MS_InitialSettlementsDesc>Orbital scans reveal that mechanoid collectives have already established {0} installation(s) on the world map. They have claimed territory and will not yield it willingly.</MS_InitialSettlementsDesc>
+</LanguageData>

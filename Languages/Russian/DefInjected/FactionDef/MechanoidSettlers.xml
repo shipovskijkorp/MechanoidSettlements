@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <MechanoidSettlers.label>механоидный коллектив</MechanoidSettlers.label>
+  <MechanoidSettlers.description>Координированная сеть механоидов, закрепившая постоянный территориальный контроль. Эти машины строят опорные пункты, расширяются рядом с колониями и охраняют ценные ресурсы.</MechanoidSettlers.description>
+  <MechanoidSettlers.pawnSingular>механоид</MechanoidSettlers.pawnSingular>
+  <MechanoidSettlers.pawnsPlural>механоиды</MechanoidSettlers.pawnsPlural>
+</LanguageData>
