@@ -1053,6 +1053,31 @@ namespace MechanoidSettlements
         }
     }
 
+    [HarmonyPatch]
+    public static class WorldObject_ExpandingIconPriority_MechanoidTierIconPatch
+    {
+        public static IEnumerable<MethodBase> TargetMethods()
+        {
+            foreach (Type type in new[] { typeof(WorldObject), typeof(Settlement) })
+            {
+                MethodInfo getter = AccessTools.PropertyGetter(type, "ExpandingIconPriority");
+                if (getter != null && getter.ReturnType == typeof(float))
+                    yield return getter;
+            }
+        }
+
+        public static bool Prefix(object __instance, ref float __result)
+        {
+            Settlement settlement = __instance as Settlement;
+            if (settlement == null || !MechanoidSettlementInspectUtility.IsMechanoidSettlersFaction(settlement.Faction))
+                return true;
+
+            MechanoidSettlementTier tier = MechanoidSettlementBaseGenerator.TierFromWorldObject(settlement);
+            __result = tier == MechanoidSettlementTier.FortressCore ? 85f : tier == MechanoidSettlementTier.HiveCluster ? 75f : 65f;
+            return false;
+        }
+    }
+
     public static class MechanoidSettlementIconUtility
     {
         public static void ClearFactionIconCache(FactionDef factionDef)
@@ -1977,6 +2002,7 @@ namespace MechanoidSettlements
             }
 
             MechanoidSettlementTier tier = TierFromWorldObject(settlement);
+            TryNotifyRetaliationSystem(tier, map.Tile);
             BaseSettings settings = SettingsForTier(tier);
             float playerPoints = GetPlayerThreatPoints(map);
             float strengthScale = Mathf.Clamp(playerPoints / 1000f, 0.85f, 3.5f);
@@ -2013,6 +2039,18 @@ namespace MechanoidSettlements
             SpawnMechanoids(map, faction, center, tier, pawnCount, playerPoints);
 
             Log.Message($"[MechanoidSettlements] Generated {settings.LogName} interior at tile {map.Tile}. Threat points={playerPoints:F0}, scale={strengthScale:F2}, pawns={pawnCount}, turrets={turretCount}, lootMultiplier={lootMultiplier}.");
+        }
+
+        private static void TryNotifyRetaliationSystem(MechanoidSettlementTier tier, int tile)
+        {
+            try
+            {
+                Current.Game?.GetComponent<GameComponent_MechanoidInit>()?.NotifyMechanoidSettlementEntered(tier, tile);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("[MechanoidSettlements] Failed to notify retaliation system: " + ex.Message);
+            }
         }
 
         public static string TierIconPath(MechanoidSettlementTier tier)
@@ -2874,6 +2912,7 @@ namespace MechanoidSettlements
             List<ThingDef> result = new List<ThingDef>();
             string[] preferred =
             {
+                "MS_Gun_EMIRifle",
                 "Gun_ChargeLance",
                 "Gun_ChargeRifle"
             };
@@ -2974,8 +3013,8 @@ namespace MechanoidSettlements
         {
             if (tier == MechanoidSettlementTier.FortressCore)
             {
-                SpawnPawnOfKind(DefDatabase<PawnKindDef>.GetNamedSilentFail("Mech_Warqueen"), faction, map, center, pawns, radius);
-                SpawnPawnOfKind(DefDatabase<PawnKindDef>.GetNamedSilentFail("Mech_Apocriton"), faction, map, center, pawns, radius);
+                EnsureMandatoryBoss(map, faction, center, "Mech_Warqueen", pawns, radius, "T3 Warqueen");
+                EnsureMandatoryBoss(map, faction, center, "Mech_Apocriton", pawns, radius, "T3 Apocriton");
                 return;
             }
 
@@ -2983,27 +3022,68 @@ namespace MechanoidSettlements
             {
                 List<PawnKindDef> bosses = BossPawnKindsForTier(tier, 999999f);
                 if (bosses.Count > 0)
-                    SpawnPawnOfKind(bosses.RandomElement(), faction, map, center, pawns, radius);
+                    EnsureMandatoryBoss(map, faction, center, bosses.RandomElement().defName, pawns, radius, "T2 random boss");
             }
         }
 
-
-        private static void SpawnPawnOfKind(PawnKindDef kind, Faction faction, Map map, IntVec3 center, List<Pawn> pawns, int radius)
+        private static void EnsureMandatoryBoss(Map map, Faction faction, IntVec3 center, string pawnKindDefName, List<Pawn> pawns, int radius, string logName)
         {
+            PawnKindDef kind = DefDatabase<PawnKindDef>.GetNamedSilentFail(pawnKindDefName);
             if (kind == null)
+            {
+                Log.Warning("[MechanoidSettlements] Mandatory boss missing from def database: " + pawnKindDefName);
                 return;
+            }
 
             try
             {
-                Pawn pawn = PawnGenerator.GeneratePawn(kind, faction);
-                IntVec3 cell = FindSpawnCellNear(center, map, Mathf.Max(8, radius));
-                GenSpawn.Spawn(pawn, cell, map);
-                pawns.Add(pawn);
+                bool alreadySpawned = map.mapPawns.AllPawnsSpawned.Any(pawn => pawn?.kindDef == kind && !pawn.Destroyed && !pawn.Dead);
+                if (alreadySpawned || pawns.Any(pawn => pawn?.kindDef == kind && !pawn.Destroyed && !pawn.Dead))
+                    return;
             }
-            catch (Exception ex)
+            catch { }
+
+            if (SpawnPawnOfKind(kind, faction, map, center, pawns, Mathf.Max(radius, 24), attempts: 12))
             {
-                Log.Warning("[MechanoidSettlements] Failed to spawn mechanoid " + kind?.defName + ": " + ex.Message);
+                Log.Message("[MechanoidSettlements] Mandatory boss spawned: " + logName + " (" + pawnKindDefName + ").");
+                return;
             }
+
+            Log.Warning("[MechanoidSettlements] Failed to place mandatory boss after retries: " + logName + " (" + pawnKindDefName + ").");
+        }
+
+
+        private static bool SpawnPawnOfKind(PawnKindDef kind, Faction faction, Map map, IntVec3 center, List<Pawn> pawns, int radius, int attempts = 4)
+        {
+            if (kind == null || map == null)
+                return false;
+
+            Exception lastException = null;
+            int tries = Mathf.Max(1, attempts);
+            for (int attempt = 0; attempt < tries; attempt++)
+            {
+                try
+                {
+                    Pawn pawn = PawnGenerator.GeneratePawn(kind, faction);
+                    IntVec3 cell = FindSpawnCellNear(center, map, Mathf.Max(8, radius + attempt * 3));
+                    if (!cell.InBounds(map) || !cell.Standable(map))
+                    {
+                        pawn.Destroy(DestroyMode.Vanish);
+                        continue;
+                    }
+
+                    GenSpawn.Spawn(pawn, cell, map);
+                    pawns.Add(pawn);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    lastException = ex;
+                }
+            }
+
+            Log.Warning("[MechanoidSettlements] Failed to spawn mechanoid " + kind.defName + ": " + (lastException == null ? "no valid cell" : lastException.Message));
+            return false;
         }
 
         private static List<PawnKindDef> PawnKindsForTier(MechanoidSettlementTier tier, float playerPoints)
@@ -3087,6 +3167,50 @@ namespace MechanoidSettlements
             }
         }
     }
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  EMI RIFLE PROJECTILE — hurts and stuns mechanoids, ignores living flesh
+    // ═══════════════════════════════════════════════════════════════════
+
+    public class Projectile_EMIRifle : Bullet
+    {
+        protected override void Impact(Thing hitThing, bool blockedByShield = false)
+        {
+            if (blockedByShield)
+            {
+                base.Impact(hitThing, blockedByShield);
+                return;
+            }
+
+            Pawn pawn = hitThing as Pawn;
+            if (pawn != null && pawn.RaceProps != null && pawn.RaceProps.IsMechanoid)
+            {
+                try
+                {
+                    // EMP itself mostly stuns and does not reliably apply HP damage,
+                    // so the EMI rifle uses a normal damage def for mech HP damage,
+                    // then applies the EMP stun separately. Non-mech pawns are ignored below.
+                    DamageDef damageDef = DefDatabase<DamageDef>.GetNamedSilentFail("Bullet")
+                        ?? DefDatabase<DamageDef>.GetNamedSilentFail("Burn")
+                        ?? def?.projectile?.damageDef
+                        ?? DamageDefOf.EMP;
+
+                    const int damageAmount = 34;
+                    const float armorPenetration = 0.35f;
+                    DamageInfo dinfo = new DamageInfo(damageDef, damageAmount, armorPenetration, ExactRotation.eulerAngles.y, launcher);
+                    pawn.TakeDamage(dinfo);
+                    pawn.stances?.stunner?.StunFor(240, launcher);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("[MechanoidSettlements] EMI rifle projectile failed on mechanoid target: " + ex.Message);
+                }
+            }
+
+            // Humans and animals intentionally take no damage from this projectile.
+            Destroy(DestroyMode.Vanish);
+        }
+    }
     // ═══════════════════════════════════════════════════════════════════
     //  GAME COMPONENT — initializes mechanoid faction at game start
     // ═══════════════════════════════════════════════════════════════════
@@ -3096,6 +3220,14 @@ namespace MechanoidSettlements
         private bool initialized = false;
         private List<int> processedPlayerSettlementTiles = new List<int>();
         private int ticksUntilNextPlayerSettlementCheck = 0;
+
+        // Retaliation system: when a player enters mechanoid sites, the collective notices
+        // and schedules several wave attacks against a player home map. Kept here to avoid
+        // adding another save component while preserving compatibility with existing saves.
+        private List<int> alertedSettlementTiles = new List<int>();
+        private int mechanoidAlertLevel = 0;
+        private int nextRetaliationTick = -1;
+        private int retaliationWave = 0;
 
         public GameComponent_MechanoidInit(Game game) : base() { }
 
@@ -3114,6 +3246,124 @@ namespace MechanoidSettlements
             base.GameComponentTick();
             // Nearby forced settlement spawning was removed. It could repeatedly scan world tiles
             // and spam logs on maps where no valid nearby cells existed.
+
+            TryRunRetaliationSchedule();
+        }
+
+        public void NotifyMechanoidSettlementEntered(MechanoidSettlementTier tier, int tile)
+        {
+            if (tile >= 0 && alertedSettlementTiles.Contains(tile))
+                return;
+
+            if (tile >= 0)
+                alertedSettlementTiles.Add(tile);
+
+            int alertGain = tier switch
+            {
+                MechanoidSettlementTier.FortressCore => 6,
+                MechanoidSettlementTier.HiveCluster => 3,
+                _ => 1
+            };
+
+            mechanoidAlertLevel = Mathf.Clamp(mechanoidAlertLevel + alertGain, 0, 30);
+
+            if (nextRetaliationTick < 0)
+            {
+                retaliationWave = 0;
+                nextRetaliationTick = Find.TickManager.TicksGame + 30000;
+
+                Find.LetterStack.ReceiveLetter(
+                    "Механоиды засекли колонию",
+                    "Механоидный коллектив зарегистрировал вторжение в свой объект. В ближайшее время возможны ответные волновые высадки.",
+                    LetterDefOf.ThreatSmall
+                );
+            }
+        }
+
+        private void TryRunRetaliationSchedule()
+        {
+            if (nextRetaliationTick < 0 || Find.TickManager.TicksGame < nextRetaliationTick)
+                return;
+
+            if (TryLaunchRetaliationWave())
+            {
+                retaliationWave++;
+                if (retaliationWave >= 3)
+                {
+                    nextRetaliationTick = -1;
+                    retaliationWave = 0;
+                    mechanoidAlertLevel = Mathf.Max(0, mechanoidAlertLevel - 4);
+                }
+                else
+                {
+                    nextRetaliationTick = Find.TickManager.TicksGame + (retaliationWave == 1 ? 30000 : 45000);
+                }
+            }
+            else
+            {
+                // Retry later instead of ticking every frame if no home map / spawn cell is available.
+                nextRetaliationTick = Find.TickManager.TicksGame + 15000;
+            }
+        }
+
+        private bool TryLaunchRetaliationWave()
+        {
+            Map map = Find.Maps.Where(m => m != null && m.IsPlayerHome).OrderByDescending(m => StorytellerUtility.DefaultThreatPointsNow(m)).FirstOrDefault();
+            if (map == null)
+                return false;
+
+            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
+            if (faction == null || !faction.HostileTo(Faction.OfPlayer))
+                return false;
+
+            float colonyPoints = Mathf.Max(400f, StorytellerUtility.DefaultThreatPointsNow(map));
+            float alertMultiplier = 0.85f + mechanoidAlertLevel * 0.12f + retaliationWave * 0.55f;
+            float points = Mathf.Clamp(colonyPoints * alertMultiplier, 300f, colonyPoints * 4.5f);
+
+            IncidentParms raidParms = StorytellerUtility.DefaultParmsNow(IncidentCategoryDefOf.ThreatBig, map);
+            raidParms.faction = faction;
+            raidParms.points = points;
+            raidParms.raidStrategy = RaidStrategyDefOf.ImmediateAttack;
+            raidParms.raidArrivalMode = PawnsArrivalModeDefOf.EdgeWalkIn;
+
+            List<Pawn> pawns;
+            try
+            {
+                pawns = PawnGroupMakerUtility.GeneratePawns(
+                    IncidentParmsUtility.GetDefaultPawnGroupMakerParms(PawnGroupKindDefOf.Combat, raidParms),
+                    warnOnZeroResults: false
+                ).ToList();
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("[MechanoidSettlements] Failed to generate retaliation wave pawns: " + ex.Message);
+                return false;
+            }
+
+            if (pawns.NullOrEmpty())
+                return false;
+
+            IntVec3 spawnCenter;
+            if (!RCellFinder.TryFindRandomPawnEntryCell(out spawnCenter, map, 0.35f))
+                spawnCenter = CellFinder.RandomEdgeCell(map);
+
+            foreach (Pawn pawn in pawns)
+            {
+                IntVec3 loc = CellFinder.RandomClosewalkCellNear(spawnCenter, map, 4);
+                GenSpawn.Spawn(pawn, loc, map);
+            }
+
+            LordMaker.MakeNewLord(faction, new LordJob_AssaultColony(faction), map, pawns);
+
+            Find.LetterStack.ReceiveLetter(
+                "Механоидная волна " + (retaliationWave + 1),
+                "Механоиды начали ответную высадку после обнаружения активности у своих поселений. Сила волны: " + points.ToString("F0") + ".",
+                LetterDefOf.ThreatBig,
+                new GlobalTargetInfo(spawnCenter, map)
+            );
+
+            Log.Message($"[MechanoidSettlements] Retaliation wave {retaliationWave + 1}/3 launched. Alert={mechanoidAlertLevel}, points={points:F0}.");
+            return true;
         }
 
         private void TryInitialSpawn()
@@ -3189,9 +3439,15 @@ namespace MechanoidSettlements
             Scribe_Values.Look(ref initialized, "initialized", false);
             Scribe_Collections.Look(ref processedPlayerSettlementTiles, "processedPlayerSettlementTiles", LookMode.Value);
             Scribe_Values.Look(ref ticksUntilNextPlayerSettlementCheck, "ticksUntilNextPlayerSettlementCheck", 0);
+            Scribe_Collections.Look(ref alertedSettlementTiles, "alertedSettlementTiles", LookMode.Value);
+            Scribe_Values.Look(ref mechanoidAlertLevel, "mechanoidAlertLevel", 0);
+            Scribe_Values.Look(ref nextRetaliationTick, "nextRetaliationTick", -1);
+            Scribe_Values.Look(ref retaliationWave, "retaliationWave", 0);
 
             if (Scribe.mode == LoadSaveMode.PostLoadInit && processedPlayerSettlementTiles == null)
                 processedPlayerSettlementTiles = new List<int>();
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && alertedSettlementTiles == null)
+                alertedSettlementTiles = new List<int>();
         }
     }
 

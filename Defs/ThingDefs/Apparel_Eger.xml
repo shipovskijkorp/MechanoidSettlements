@@ -39,9 +39,9 @@
       <Mass>5</Mass>
       <Flammability>0.4</Flammability>
       <DeteriorationRate>2</DeteriorationRate>
-      <ArmorRating_Sharp>0.90</ArmorRating_Sharp>
-      <ArmorRating_Blunt>0.60</ArmorRating_Blunt>
-      <ArmorRating_Heat>1.20</ArmorRating_Heat>
+      <ArmorRating_Sharp>1.10</ArmorRating_Sharp>
+      <ArmorRating_Blunt>0.95</ArmorRating_Blunt>
+      <ArmorRating_Heat>1.35</ArmorRating_Heat>
       <Insulation_Cold>150</Insulation_Cold>
       <Insulation_Heat>36</Insulation_Heat>
       <EquipDelay>22</EquipDelay>
@@ -51,7 +51,12 @@
     <apparel>
       <bodyPartGroups>
         <li>Torso</li>
+        <li>Neck</li>
+        <li>Shoulders</li>
+        <li>Arms</li>
+        <li>Hands</li>
         <li>Legs</li>
+        <li>Feet</li>
       </bodyPartGroups>
       <layers>
         <li>OnSkin</li>
@@ -64,10 +69,9 @@
       <li>Armor</li>
     </tradeTags>
     <recipeMaker>
-      <researchPrerequisite>Fabrication</researchPrerequisite>
+      <researchPrerequisite>MS_EgerArmorResearch</researchPrerequisite>
       <unfinishedThingDef>UnfinishedApparel</unfinishedThingDef>
       <recipeUsers>
-        <li>ElectricTailoringBench</li>
         <li>FabricationBench</li>
       </recipeUsers>
       <workAmount>48000</workAmount>
@@ -116,8 +120,8 @@
       <Flammability>0.2</Flammability>
       <DeteriorationRate>2</DeteriorationRate>
       <ArmorRating_Sharp>2.40</ArmorRating_Sharp>
-      <ArmorRating_Blunt>1.50</ArmorRating_Blunt>
-      <ArmorRating_Heat>1.20</ArmorRating_Heat>
+      <ArmorRating_Blunt>1.70</ArmorRating_Blunt>
+      <ArmorRating_Heat>1.35</ArmorRating_Heat>
       <Insulation_Cold>240</Insulation_Cold>
       <Insulation_Heat>54</Insulation_Heat>
       <EquipDelay>22</EquipDelay>
@@ -125,6 +129,7 @@
       <VacuumResistance>0.64</VacuumResistance>
     </statBases>
     <apparel>
+      <wornGraphicPath>Things/Apparel/EgerArmor/EgerArmor</wornGraphicPath>
       <bodyPartGroups>
         <li>Torso</li>
         <li>Neck</li>
@@ -146,7 +151,7 @@
       <li>Armor</li>
     </tradeTags>
     <recipeMaker>
-      <researchPrerequisite>Fabrication</researchPrerequisite>
+      <researchPrerequisite>MS_EgerArmorResearch</researchPrerequisite>
       <unfinishedThingDef>UnfinishedApparel</unfinishedThingDef>
       <recipeUsers>
         <li>FabricationBench</li>
@@ -197,8 +202,8 @@
       <Flammability>0.2</Flammability>
       <DeteriorationRate>2</DeteriorationRate>
       <ArmorRating_Sharp>1.80</ArmorRating_Sharp>
-      <ArmorRating_Blunt>0.90</ArmorRating_Blunt>
-      <ArmorRating_Heat>0.94</ArmorRating_Heat>
+      <ArmorRating_Blunt>1.10</ArmorRating_Blunt>
+      <ArmorRating_Heat>1.10</ArmorRating_Heat>
       <Insulation_Cold>15</Insulation_Cold>
       <Insulation_Heat>7</Insulation_Heat>
       <EquipDelay>12</EquipDelay>
@@ -206,6 +211,7 @@
       <VacuumResistance>1.00</VacuumResistance>
     </statBases>
     <apparel>
+      <wornGraphicPath>Things/Apparel/EgerHelmet/EgerHelmet</wornGraphicPath>
       <bodyPartGroups>
         <li>FullHead</li>
       </bodyPartGroups>
@@ -223,7 +229,7 @@
       <li>Armor</li>
     </tradeTags>
     <recipeMaker>
-      <researchPrerequisite>Fabrication</researchPrerequisite>
+      <researchPrerequisite>MS_EgerArmorResearch</researchPrerequisite>
       <unfinishedThingDef>UnfinishedApparel</unfinishedThingDef>
       <recipeUsers>
         <li>FabricationBench</li>

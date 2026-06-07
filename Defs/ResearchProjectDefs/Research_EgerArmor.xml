@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <ResearchProjectDef>
+    <defName>MS_EgerArmorResearch</defName>
+    <label>броня Егеря</label>
+    <description>Проект боевого комплекта Егеря: герметичный боевой комбинезон, тяжёлая броня и закрытый шлем на базе катафрактарских технологий.</description>
+    <baseCost>8000</baseCost>
+    <tab>Main</tab>
+    <techLevel>Spacer</techLevel>
+    <prerequisites>
+      <li>CataphractArmor</li>
+    </prerequisites>
+    <researchViewX>17</researchViewX>
+    <researchViewY>5</researchViewY>
+  </ResearchProjectDef>
+
+</Defs>
