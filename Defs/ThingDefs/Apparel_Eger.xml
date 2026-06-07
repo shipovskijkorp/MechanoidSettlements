@@ -26,6 +26,7 @@
       <li Class="CompProperties_Forbiddable" />
       <li Class="CompProperties_Styleable" />
       <li Class="CompProperties_Biocodable" />
+      <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
     </comps>
     <costList>
       <DevilstrandCloth>65</DevilstrandCloth>
@@ -106,8 +107,15 @@
       <li Class="CompProperties_Forbiddable" />
       <li Class="CompProperties_Styleable" />
       <li Class="CompProperties_Biocodable" />
+      <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
+      <li Class="MechanoidSettlements.CompProperties_EgerJumpPack">
+        <maxCharges>7</maxCharges>
+        <range>28.9</range>
+        <uraniumPerCharge>1</uraniumPerCharge>
+      </li>
     </comps>
     <costList>
+      <Apparel_JumpPack>1</Apparel_JumpPack>
       <Plasteel>120</Plasteel>
       <Uranium>40</Uranium>
       <ComponentSpacer>4</ComponentSpacer>
@@ -188,6 +196,7 @@
       <li Class="CompProperties_Forbiddable" />
       <li Class="CompProperties_Styleable" />
       <li Class="CompProperties_Biocodable" />
+      <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
     </comps>
     <costList>
       <Plasteel>65</Plasteel>

@@ -39,6 +39,223 @@ namespace MechanoidSettlements
 
 
 
+
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  VANILLA-STYLE QUALITY + EGER ARMOR JUMP PACK SUPPORT
+    // ═══════════════════════════════════════════════════════════════════
+
+    public class CompProperties_EgerQuality : CompProperties
+    {
+        public CompProperties_EgerQuality()
+        {
+            compClass = typeof(CompQuality);
+        }
+    }
+
+    public class CompProperties_EgerJumpPack : CompProperties
+    {
+        public int maxCharges = 7;
+        public float range = 28.9f;
+        public int uraniumPerCharge = 1;
+
+        public CompProperties_EgerJumpPack()
+        {
+            compClass = typeof(CompEgerJumpPack);
+        }
+    }
+
+    public class CompEgerJumpPack : ThingComp
+    {
+        private int charges = -1;
+
+        private CompProperties_EgerJumpPack Props => (CompProperties_EgerJumpPack)props;
+        private Apparel ParentApparel => parent as Apparel;
+        private Pawn Wearer => ParentApparel?.Wearer;
+
+        private int Charges
+        {
+            get
+            {
+                if (charges < 0)
+                    charges = Props.maxCharges;
+                return charges;
+            }
+            set => charges = Mathf.Clamp(value, 0, Props.maxCharges);
+        }
+
+        public override void PostExposeData()
+        {
+            base.PostExposeData();
+            Scribe_Values.Look(ref charges, "egerJumpCharges", Props.maxCharges);
+        }
+
+        public override string CompInspectStringExtra()
+        {
+            return "Прыжковые заряды: " + Charges + " / " + Props.maxCharges + "\nПерезарядка: " + Props.uraniumPerCharge + " урана за заряд";
+        }
+
+        public override IEnumerable<Gizmo> CompGetWornGizmosExtra()
+        {
+            Pawn pawn = Wearer;
+            if (pawn == null || pawn.Faction != Faction.OfPlayer)
+                yield break;
+
+            Command_Target jump = new Command_Target
+            {
+                defaultLabel = "Прыжок Егеря",
+                defaultDesc = "Встроенный прыжковый ранец брони Егеря. Тратит один заряд.",
+                targetingParams = new TargetingParameters
+                {
+                    canTargetLocations = true,
+                    canTargetPawns = false,
+                    canTargetBuildings = false,
+                    validator = target => IsValidJumpTarget(pawn, target.Cell)
+                },
+                action = target => TryJumpTo(pawn, target.Cell)
+            };
+
+            if (Charges <= 0)
+                jump.Disable("Нет зарядов. Перезарядите броню ураном.");
+            else if (pawn.Map == null || pawn.PositionHeld.Fogged(pawn.Map))
+                jump.Disable("Нельзя прыгнуть сейчас.");
+
+            yield return jump;
+
+            Command_Action reload = new Command_Action
+            {
+                defaultLabel = "Зарядить броню ураном",
+                defaultDesc = "Тратит уран из инвентаря пешки или из клетки под ней, чтобы восстановить один прыжковый заряд.",
+                action = () => TryReloadOneCharge(pawn)
+            };
+
+            if (Charges >= Props.maxCharges)
+                reload.Disable("Заряды уже полные.");
+            else if (!HasReloadUranium(pawn))
+                reload.Disable("Нужен уран в инвентаре пешки или под ногами.");
+
+            yield return reload;
+        }
+
+        private bool IsValidJumpTarget(Pawn pawn, IntVec3 cell)
+        {
+            Map map = pawn.Map;
+            if (map == null || !cell.IsValid || !cell.InBounds(map))
+                return false;
+            if (!cell.Standable(map) || cell.Fogged(map))
+                return false;
+            if (pawn.Position.DistanceTo(cell) > Props.range)
+                return false;
+            if (!GenSight.LineOfSight(pawn.Position, cell, map, skipFirstCell: true))
+                return false;
+            return true;
+        }
+
+        private void TryJumpTo(Pawn pawn, IntVec3 cell)
+        {
+            if (Charges <= 0 || !IsValidJumpTarget(pawn, cell))
+                return;
+
+            Map map = pawn.Map;
+            if (map == null)
+                return;
+
+            try
+            {
+                pawn.jobs?.StopAll();
+                IntVec3 oldPos = pawn.Position;
+                pawn.DeSpawn(DestroyMode.Vanish);
+                GenSpawn.Spawn(pawn, cell, map);
+                Charges--;
+                ThrowDustPuffCompat(oldPos.ToVector3Shifted(), map, 1.2f);
+                ThrowDustPuffCompat(cell.ToVector3Shifted(), map, 1.2f);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("[MechanoidSettlements] Eger armor jump failed: " + ex.Message);
+            }
+        }
+
+        private static void ThrowDustPuffCompat(Vector3 loc, Map map, float size)
+        {
+            if (map == null)
+                return;
+
+            try
+            {
+                Type makerType = typeof(Map).Assembly.GetType("Verse.FleckMaker")
+                    ?? typeof(Map).Assembly.GetType("Verse.MoteMaker");
+                if (makerType == null)
+                    return;
+
+                MethodInfo method = makerType.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(m => m.Name == "ThrowDustPuff"
+                        && m.GetParameters().Length == 3);
+
+                if (method != null)
+                    method.Invoke(null, new object[] { loc, map, size });
+            }
+            catch
+            {
+                // Cosmetic effect only. Never break the jump because a RimWorld version moved/removed dust motes.
+            }
+        }
+
+        private Thing FindReloadUranium(Pawn pawn)
+        {
+            ThingDef uranium = DefDatabase<ThingDef>.GetNamedSilentFail("Uranium");
+            if (uranium == null)
+                return null;
+
+            if (pawn.inventory?.innerContainer != null)
+            {
+                foreach (Thing thing in pawn.inventory.innerContainer)
+                {
+                    if (thing != null && thing.def == uranium && thing.stackCount >= Props.uraniumPerCharge)
+                        return thing;
+                }
+            }
+
+            Map map = pawn.Map;
+            if (map != null && pawn.Position.InBounds(map))
+            {
+                List<Thing> things = pawn.Position.GetThingList(map);
+                for (int i = 0; i < things.Count; i++)
+                {
+                    Thing thing = things[i];
+                    if (thing != null && thing.def == uranium && thing.stackCount >= Props.uraniumPerCharge)
+                        return thing;
+                }
+            }
+
+            return null;
+        }
+
+        private bool HasReloadUranium(Pawn pawn)
+        {
+            return FindReloadUranium(pawn) != null;
+        }
+
+        private void TryReloadOneCharge(Pawn pawn)
+        {
+            if (Charges >= Props.maxCharges)
+                return;
+
+            Thing uranium = FindReloadUranium(pawn);
+            if (uranium == null)
+            {
+                Messages.Message("Нужен уран для перезарядки брони Егеря.", pawn, MessageTypeDefOf.RejectInput, false);
+                return;
+            }
+
+            Thing consumed = uranium.SplitOff(Props.uraniumPerCharge);
+            consumed.Destroy(DestroyMode.Vanish);
+            Charges++;
+            Messages.Message("Броня Егеря заряжена: " + Charges + " / " + Props.maxCharges + ".", pawn, MessageTypeDefOf.PositiveEvent, false);
+        }
+    }
+
+
     // ═══════════════════════════════════════════════════════════════════
     //  WORLDGEN VISIBILITY — make the mech faction appear in the vanilla faction picker
     // ═══════════════════════════════════════════════════════════════════
@@ -3176,39 +3393,30 @@ namespace MechanoidSettlements
     {
         protected override void Impact(Thing hitThing, bool blockedByShield = false)
         {
-            if (blockedByShield)
+            Pawn pawn = hitThing as Pawn;
+
+            // The projectile is anti-mech only. Living flesh and other non-mech targets
+            // intentionally take no damage and only eat the projectile.
+            if (pawn == null || pawn.RaceProps == null || !pawn.RaceProps.IsMechanoid)
             {
-                base.Impact(hitThing, blockedByShield);
+                Destroy(DestroyMode.Vanish);
                 return;
             }
 
-            Pawn pawn = hitThing as Pawn;
-            if (pawn != null && pawn.RaceProps != null && pawn.RaceProps.IsMechanoid)
+            try
             {
-                try
-                {
-                    // EMP itself mostly stuns and does not reliably apply HP damage,
-                    // so the EMI rifle uses a normal damage def for mech HP damage,
-                    // then applies the EMP stun separately. Non-mech pawns are ignored below.
-                    DamageDef damageDef = DefDatabase<DamageDef>.GetNamedSilentFail("Bullet")
-                        ?? DefDatabase<DamageDef>.GetNamedSilentFail("Burn")
-                        ?? def?.projectile?.damageDef
-                        ?? DamageDefOf.EMP;
-
-                    const int damageAmount = 34;
-                    const float armorPenetration = 0.35f;
-                    DamageInfo dinfo = new DamageInfo(damageDef, damageAmount, armorPenetration, ExactRotation.eulerAngles.y, launcher);
-                    pawn.TakeDamage(dinfo);
-                    pawn.stances?.stunner?.StunFor(240, launcher);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warning("[MechanoidSettlements] EMI rifle projectile failed on mechanoid target: " + ex.Message);
-                }
+                // Let vanilla Bullet.Impact apply the actual HP damage from XML
+                // (MS_Bullet_EMIRifle uses Bullet, 34 damage, 0.35 AP). The previous manual
+                // pawn.TakeDamage path could still behave like a pure EMP/stun in some cases.
+                // Base impact also handles battle log, armor, hit parts, impact effects, etc.
+                pawn.stances?.stunner?.StunFor(240, launcher);
+                base.Impact(hitThing, blockedByShield);
             }
-
-            // Humans and animals intentionally take no damage from this projectile.
-            Destroy(DestroyMode.Vanish);
+            catch (Exception ex)
+            {
+                Log.Warning("[MechanoidSettlements] EMI rifle projectile failed on mechanoid target: " + ex.Message);
+                Destroy(DestroyMode.Vanish);
+            }
         }
     }
     // ═══════════════════════════════════════════════════════════════════

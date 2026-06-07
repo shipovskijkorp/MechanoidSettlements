@@ -38,14 +38,15 @@
       <li>WeaponRanged</li>
     </tradeTags>
     <costList>
-      <Steel>50</Steel>
-      <Plasteel>40</Plasteel>
-      <ComponentIndustrial>5</ComponentIndustrial>
-      <ComponentSpacer>1</ComponentSpacer>
+      <ComponentSpacer>2</ComponentSpacer>
+      <ComponentIndustrial>6</ComponentIndustrial>
+      <Steel>25</Steel>
+      <Plasteel>45</Plasteel>
     </costList>
     <smeltProducts>
-      <Steel>20</Steel>
-      <Plasteel>10</Plasteel>
+      <Steel>10</Steel>
+      <Plasteel>12</Plasteel>
+      <ComponentIndustrial>1</ComponentIndustrial>
     </smeltProducts>
     <statBases>
       <WorkToMake>28000</WorkToMake>
@@ -56,6 +57,12 @@
       <AccuracyLong>0.69</AccuracyLong>
       <RangedWeapon_Cooldown>1.30</RangedWeapon_Cooldown>
     </statBases>
+    <recipeMaker>
+      <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <skillRequirements>
+        <Crafting>10</Crafting>
+      </skillRequirements>
+    </recipeMaker>
     <verbs>
       <li>
         <verbClass>Verb_Shoot</verbClass>
