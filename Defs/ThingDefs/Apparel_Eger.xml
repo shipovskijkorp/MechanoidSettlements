@@ -50,6 +50,7 @@
       <VacuumResistance>0.20</VacuumResistance>
     </statBases>
     <apparel>
+      <wornGraphicPath>Things/Apparel/EgerSuit/EgerSuit</wornGraphicPath>
       <bodyPartGroups>
         <li>Torso</li>
         <li>Neck</li>
