@@ -1,6 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <Defs>
-
   <ThingDef ParentName="BaseBullet">
     <defName>MS_Bullet_EMIRifle</defName>
     <label>EMI pulse</label>
@@ -18,7 +17,6 @@
       <speed>70</speed>
     </projectile>
   </ThingDef>
-
   <ThingDef ParentName="BaseHumanMakeableGun">
     <defName>MS_Gun_EMIRifle</defName>
     <label>ЭМИ винтовка</label>
@@ -51,10 +49,10 @@
     <statBases>
       <WorkToMake>28000</WorkToMake>
       <Mass>4.6</Mass>
-      <AccuracyTouch>0.73</AccuracyTouch>
-      <AccuracyShort>0.73</AccuracyShort>
-      <AccuracyMedium>0.85</AccuracyMedium>
-      <AccuracyLong>0.69</AccuracyLong>
+      <AccuracyTouch>0.70</AccuracyTouch>
+      <AccuracyShort>0.80</AccuracyShort>
+      <AccuracyMedium>0.90</AccuracyMedium>
+      <AccuracyLong>0.70</AccuracyLong>
       <RangedWeapon_Cooldown>1.30</RangedWeapon_Cooldown>
     </statBases>
     <recipeMaker>
@@ -69,7 +67,7 @@
         <hasStandardCommand>true</hasStandardCommand>
         <defaultProjectile>MS_Bullet_EMIRifle</defaultProjectile>
         <warmupTime>1.5</warmupTime>
-        <range>25.9</range>
+        <range>50</range>
         <burstShotCount>5</burstShotCount>
         <ticksBetweenBurstShots>16</ticksBetweenBurstShots>
         <muzzleFlashScale>9</muzzleFlashScale>
@@ -96,5 +94,4 @@
       </li>
     </tools>
   </ThingDef>
-
 </Defs>

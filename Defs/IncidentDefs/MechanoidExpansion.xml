@@ -12,7 +12,7 @@
       <li>Map_PlayerHome</li>
     </targetTags>
     <workerClass>MechanoidSettlements.IncidentWorker_MechanoidFoundSettlement</workerClass>
-    <baseChance>1.0</baseChance>
+    <baseChance>0</baseChance>
     <minRefireDays>20</minRefireDays>
     <earliestDay>60</earliestDay>
   </IncidentDef>
@@ -28,7 +28,7 @@
       <li>Map_PlayerHome</li>
     </targetTags>
     <workerClass>MechanoidSettlements.IncidentWorker_MechanoidUpgradeSettlement</workerClass>
-    <baseChance>0.5</baseChance>
+    <baseChance>0</baseChance>
     <minRefireDays>45</minRefireDays>
     <earliestDay>120</earliestDay>
   </IncidentDef>
@@ -44,7 +44,7 @@
       <li>Map_PlayerHome</li>
     </targetTags>
     <workerClass>MechanoidSettlements.IncidentWorker_MechanoidSettlementRaid</workerClass>
-    <baseChance>1.5</baseChance>
+    <baseChance>0</baseChance>
     <minRefireDays>15</minRefireDays>
     <earliestDay>90</earliestDay>
     <minThreatPoints>300</minThreatPoints>

@@ -115,7 +115,7 @@
       </li>
     </comps>
     <costList>
-      <Apparel_JumpPack>1</Apparel_JumpPack>
+      <Apparel_PackJump>1</Apparel_PackJump>
       <Plasteel>120</Plasteel>
       <Uranium>40</Uranium>
       <ComponentSpacer>4</ComponentSpacer>

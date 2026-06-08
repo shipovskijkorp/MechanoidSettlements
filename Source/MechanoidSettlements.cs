@@ -1419,24 +1419,57 @@ namespace MechanoidSettlements
 
     public class WorldComponent_MechanoidSettlements : WorldComponent
     {
-        // How often (in-game days) the expansion logic ticks
-        private const int ExpansionCheckIntervalDays = 15;
-        private const int MaxSettlements = 18;
-        private const int MinDistanceBetweenSettlements = 8; // tiles
+        private const int MaxSettlements = 200;
+        private const int MinDistanceBetweenSettlements = 8;
         private const int MinDistanceFromPlayer = 5;
+        private const int BuildIntervalDays = 5;
+        private const int ProductionIntervalDays = 15;
+        private static readonly int DailyTickInterval = GenDate.TicksPerDay;
+        private const int NewBaseCost = 25;
+        private const int UpgradeCost = 50;
+        private const int NewBasesPerBuildCycle = 3;
+        private const int NearPlayerBuildRadius = 20;
+        private const float BaseUpgradeGainPerDay = 100f;
+        private const float UpgradeGainCapPerDay = 250f;
 
-        private int ticksUntilNextExpansion;
+        private int ticksUntilNextBuildCycle;
+        private int ticksUntilNextProductionCycle;
+        private int ticksUntilNextDailyStrategicTick;
+        private int nextRetaliationRaidTick = -1;
+        private bool starterStockpileGranted;
+
+        private float mechResources;
+        private float productionPoints;
+        private float raidPoints;
+        private int lastPlayerMechRaidTick = -99999999;
+        private List<int> alertedSettlementTiles = new List<int>();
         private List<MechanoidSettlement> settlements = new List<MechanoidSettlement>();
 
         public IEnumerable<MechanoidSettlement> Settlements => settlements;
+        public float MechResources => mechResources;
+        public float ProductionPoints => productionPoints;
+        public float RaidPoints => raidPoints;
+
+        public WorldComponent_MechanoidSettlements(World world) : base(world)
+        {
+            ticksUntilNextBuildCycle = 0;
+            ticksUntilNextProductionCycle = ProductionIntervalDays * GenDate.TicksPerDay;
+            ticksUntilNextDailyStrategicTick = GenDate.TicksPerDay;
+        }
 
         public void RegisterSettlement(MechanoidSettlement settlement)
         {
             if (settlement == null)
                 return;
 
-            if (settlements.Any(existing => existing.Tile == settlement.Tile))
+            MechanoidSettlement existing = settlements.FirstOrDefault(e => e != null && e.Tile == settlement.Tile);
+            if (existing != null)
+            {
+                existing.Tier = settlement.Tier;
+                existing.UpgradePoints = Math.Max(existing.UpgradePoints, settlement.UpgradePoints);
+                existing.WorldObjectRef = settlement.WorldObjectRef ?? existing.WorldObjectRef;
                 return;
+            }
 
             settlements.Add(settlement);
         }
@@ -1448,14 +1481,748 @@ namespace MechanoidSettlements
                 if (worldSettlement?.Faction?.def?.defName != "MechanoidSettlers")
                     continue;
 
-                if (settlements.Any(existing => existing.Tile == worldSettlement.Tile))
+                MechanoidSettlement existing = settlements.FirstOrDefault(s => s != null && s.Tile == worldSettlement.Tile);
+                if (existing != null)
+                {
+                    existing.WorldObjectRef = worldSettlement;
+                    existing.Tier = MechanoidSettlementBaseGenerator.TierFromWorldObject(worldSettlement);
                     continue;
+                }
 
                 var data = new MechanoidSettlement();
                 data.Initialize(worldSettlement.Tile, MechanoidSettlementBaseGenerator.TierFromWorldObject(worldSettlement));
                 data.WorldObjectRef = worldSettlement;
                 settlements.Add(data);
             }
+        }
+
+        public override void WorldComponentTick()
+        {
+            base.WorldComponentTick();
+            EnsureStarterStockpile();
+
+            // Resource spending priority is: new T1 construction, then nearest upgrades.
+            // Therefore production/build cycles are processed before the daily upgrade-spend pass.
+            ticksUntilNextProductionCycle--;
+            if (ticksUntilNextProductionCycle <= 0)
+            {
+                ticksUntilNextProductionCycle = ProductionIntervalDays * GenDate.TicksPerDay;
+                RunProductionCycle();
+            }
+
+            ticksUntilNextBuildCycle--;
+            if (ticksUntilNextBuildCycle <= 0)
+            {
+                ticksUntilNextBuildCycle = BuildIntervalDays * GenDate.TicksPerDay;
+                RunBuildCycle();
+            }
+
+            ticksUntilNextDailyStrategicTick--;
+            if (ticksUntilNextDailyStrategicTick <= 0)
+            {
+                ticksUntilNextDailyStrategicTick = DailyTickInterval;
+                RunDailyStrategicTick();
+            }
+
+            TryLaunchScheduledRetaliationRaid();
+        }
+
+        private void EnsureStarterStockpile()
+        {
+            if (!starterStockpileGranted)
+            {
+                starterStockpileGranted = true;
+
+                // Bootstrap the strategic economy. New T1 construction is the highest priority,
+                // so the collective starts with enough resources for one full build cycle.
+                mechResources = Mathf.Max(mechResources, NewBaseCost * NewBasesPerBuildCycle);
+                ticksUntilNextBuildCycle = Mathf.Min(ticksUntilNextBuildCycle, 60);
+            }
+
+            // Save compatibility: old saves may have the starter flag set but zero active/tracked bases
+            // and zero resources, leaving the new construction system permanently stalled.
+            RegisterExistingWorldSettlements();
+            if (!settlements.Any(s => s != null && s.WorldObjectRef != null && !s.WorldObjectRef.Destroyed) && mechResources < NewBaseCost * NewBasesPerBuildCycle)
+            {
+                mechResources = NewBaseCost * NewBasesPerBuildCycle;
+                ticksUntilNextBuildCycle = Mathf.Min(ticksUntilNextBuildCycle, 60);
+            }
+        }
+
+        private void RunDailyStrategicTick()
+        {
+            RegisterExistingWorldSettlements();
+            PruneInvalidSettlementRecords();
+            DecayRaidPoints();
+            ApplyUpgradePointGrowth();
+            TrySpendResourcesOnUpgrades();
+            UpdateRetaliationSchedule();
+        }
+
+        private void DecayRaidPoints()
+        {
+            if (raidPoints <= 0f)
+                return;
+
+            int ticksSinceRaid = Find.TickManager.TicksGame - lastPlayerMechRaidTick;
+            float decay = ticksSinceRaid >= 15 * GenDate.TicksPerDay ? 500f : 100f;
+            raidPoints = Mathf.Max(0f, raidPoints - decay);
+        }
+
+        private void ApplyUpgradePointGrowth()
+        {
+            foreach (MechanoidSettlement settlement in settlements.ToList())
+            {
+                if (settlement == null)
+                    continue;
+
+                settlement.AgeTicks += GenDate.TicksPerDay;
+                if (settlement.Tier == MechanoidSettlementTier.FortressCore)
+                    continue;
+
+                settlement.UpgradePoints += CalculateDailyUpgradeGain(settlement);
+            }
+        }
+
+        private float CalculateDailyUpgradeGain(MechanoidSettlement settlement)
+        {
+            float totalBonus = 0f;
+            totalBonus += CurrentAlertUpgradeBonus();
+            totalBonus += RaidPointConstructionBonus();
+            totalBonus += ProximityUpgradeBonus(settlement.Tile);
+            totalBonus += ColonyWealthUpgradeBonus();
+            totalBonus += DaysPassedUpgradeBonus();
+            totalBonus += ProductionUpgradeBonus();
+
+            return Mathf.Clamp(BaseUpgradeGainPerDay * (1f + totalBonus), 0f, UpgradeGainCapPerDay);
+        }
+
+        private float CurrentAlertUpgradeBonus()
+        {
+            switch (CurrentAlertLevel())
+            {
+                case MechanoidAlertLevel.Level1: return 0.10f;
+                case MechanoidAlertLevel.Level2: return 0.30f;
+                case MechanoidAlertLevel.Level3: return 0.50f;
+                case MechanoidAlertLevel.RedAlert: return 0.80f;
+                case MechanoidAlertLevel.ImmediateElimination: return 2.00f;
+                default: return 0f;
+            }
+        }
+
+        private float RaidPointConstructionBonus()
+        {
+            float scaled = raidPoints * 0.5f;
+            int steps = Mathf.FloorToInt(scaled / 1500f);
+            return Mathf.Min(0.25f, steps * 0.05f);
+        }
+
+        private float ProductionUpgradeBonus()
+        {
+            // +y%, where y = productionPoints / 100.
+            return Mathf.Max(0f, productionPoints / 10000f);
+        }
+
+        private float ProximityUpgradeBonus(int tile)
+        {
+            int distance = DistanceToClosestPlayerSettlement(tile);
+            if (distance < 0)
+                return 0f;
+            if (distance <= 20)
+                return 0.15f;
+            if (distance <= 40)
+                return 0.10f;
+            if (distance <= 60)
+                return 0.05f;
+            return 0f;
+        }
+
+        private float ColonyWealthUpgradeBonus()
+        {
+            float points = SafePlayerThreatPoints();
+            if (points >= 5000f)
+                return 0.15f;
+            if (points >= 2500f)
+                return 0.10f;
+            if (points >= 1200f)
+                return 0.05f;
+            return 0f;
+        }
+
+        private float DaysPassedUpgradeBonus()
+        {
+            int days = GenDate.DaysPassed;
+            if (days >= 180)
+                return 0.15f;
+            if (days >= 91)
+                return 0.10f;
+            if (days >= 31)
+                return 0.05f;
+            return 0f;
+        }
+
+        private float SafePlayerThreatPoints()
+        {
+            try
+            {
+                Map home = Find.Maps.Where(m => m != null && m.IsPlayerHome)
+                    .OrderByDescending(m => StorytellerUtility.DefaultThreatPointsNow(m))
+                    .FirstOrDefault();
+                return home == null ? 800f : StorytellerUtility.DefaultThreatPointsNow(home);
+            }
+            catch
+            {
+                return 800f;
+            }
+        }
+
+        private void RunBuildCycle()
+        {
+            RegisterExistingWorldSettlements();
+            PruneInvalidSettlementRecords();
+
+            int built = 0;
+            int attempts = 0;
+            int maxAttempts = NewBasesPerBuildCycle * 4;
+
+            while (built < NewBasesPerBuildCycle && attempts++ < maxAttempts)
+            {
+                if (mechResources < NewBaseCost || ActiveSettlementCount() >= MaxSettlements)
+                    break;
+
+                if (TryBuildNewT1Base())
+                {
+                    mechResources -= NewBaseCost;
+                    built++;
+                }
+                else
+                {
+                    // Try a few times in the same cycle. A single blocked nearby tile should not kill construction.
+                    continue;
+                }
+            }
+
+            if (built > 0)
+            {
+                MarkWorldObjectsDirty();
+                Log.Message($"[MechanoidSettlements] Built {built} new T1 base(s). Resources left={mechResources:F0}. Active settlements={ActiveSettlementCount()}.");
+            }
+            else if (mechResources >= NewBaseCost && ActiveSettlementCount() < MaxSettlements)
+            {
+                Log.Message($"[MechanoidSettlements] Build cycle found no valid tile. Resources={mechResources:F0}, active settlements={ActiveSettlementCount()}.");
+            }
+        }
+
+        private bool TryBuildNewT1Base()
+        {
+            int tile = FindBuildTileNearPlayerOrRandom();
+            if (tile < 0)
+                return false;
+
+            var settlement = new MechanoidSettlement();
+            settlement.Initialize(tile, MechanoidSettlementTier.Outpost);
+            settlement.SpawnWorldObject();
+
+            if (settlement.WorldObjectRef == null || settlement.WorldObjectRef.Destroyed)
+                return false;
+
+            RegisterSettlement(settlement);
+            return true;
+        }
+
+        private int FindBuildTileNearPlayerOrRandom()
+        {
+            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
+            if (faction == null)
+                return -1;
+
+            foreach (int playerTile in CurrentPlayerHomeTiles().InRandomOrder())
+            {
+                int nearTile = FindValidTileNear(playerTile, NearPlayerBuildRadius, faction);
+                if (nearTile >= 0)
+                    return nearTile;
+            }
+
+            // If the strict radius is blocked, widen once before falling back to a random world tile.
+            foreach (int playerTile in CurrentPlayerHomeTiles().InRandomOrder())
+            {
+                int nearTile = FindValidTileNear(playerTile, NearPlayerBuildRadius * 2, faction);
+                if (nearTile >= 0)
+                    return nearTile;
+            }
+
+            return FindValidRandomTile(faction);
+        }
+
+        private int FindValidTileNear(int playerTile, int radius, Faction faction)
+        {
+            if (playerTile < 0)
+                return -1;
+
+            List<int> candidates = TilesInRadius(playerTile, radius)
+                .Where(tile => tile != playerTile)
+                .Where(tile => IsUsableSettlementTile(tile, faction))
+                .Where(tile => !IsTooCloseToAnyMechanoidSettlement(tile, MinDistanceBetweenSettlements))
+                .InRandomOrder()
+                .ToList();
+
+            return candidates.Count > 0 ? candidates[0] : -1;
+        }
+
+        private int FindValidRandomTile(Faction faction)
+        {
+            const int Attempts = 1200;
+            for (int i = 0; i < Attempts; i++)
+            {
+                int tile = TileFinder.RandomSettlementTileFor(faction);
+                if (tile < 0)
+                    continue;
+                if (!IsUsableSettlementTile(tile, faction))
+                    continue;
+                if (IsTooCloseToAnyMechanoidSettlement(tile, MinDistanceBetweenSettlements))
+                    continue;
+                return tile;
+            }
+
+            // Last-resort looser pass. Some heavily modded faction/worldgen setups make
+            // TileFinder reject the custom faction too aggressively. Still avoid occupied tiles.
+            for (int i = 0; i < Attempts; i++)
+            {
+                int tile = TileFinder.RandomSettlementTileFor(faction);
+                if (tile < 0)
+                    continue;
+                if (IsTileOccupiedBySettlement(tile))
+                    continue;
+                if (IsTooCloseToAnyMechanoidSettlement(tile, MinDistanceBetweenSettlements))
+                    continue;
+                return tile;
+            }
+
+            return -1;
+        }
+
+        private void RunProductionCycle()
+        {
+            float resourcesGained = 0f;
+            float productionGained = 0f;
+
+            foreach (MechanoidSettlement settlement in settlements.ToList())
+            {
+                if (settlement == null)
+                    continue;
+
+                switch (settlement.Tier)
+                {
+                    case MechanoidSettlementTier.Outpost:
+                        resourcesGained += 10f;
+                        productionGained += 10f;
+                        break;
+                    case MechanoidSettlementTier.HiveCluster:
+                        resourcesGained += 20f;
+                        productionGained += 15f;
+                        break;
+                    case MechanoidSettlementTier.FortressCore:
+                        resourcesGained += 30f;
+                        productionGained += 30f;
+                        break;
+                }
+            }
+
+            mechResources += resourcesGained;
+            productionPoints += productionGained;
+
+            if (resourcesGained > 0f || productionGained > 0f)
+                Log.Message($"[MechanoidSettlements] Production cycle: +{resourcesGained:F0} resources, +{productionGained:F0} production. Totals: resources={mechResources:F0}, production={productionPoints:F0}.");
+        }
+
+        private void TrySpendResourcesOnUpgrades()
+        {
+            RegisterExistingWorldSettlements();
+            PruneInvalidSettlementRecords();
+
+            int upgraded = 0;
+            int safety = 0;
+            float spendableResources = mechResources - ConstructionReserveForPriority();
+
+            while (spendableResources >= UpgradeCost && safety++ < 256)
+            {
+                MechanoidSettlement settlement = settlements
+                    .Where(s => s != null && s.CanUpgrade && s.UpgradePoints >= s.UpgradePointCostToNextTier)
+                    .OrderByDescending(s => WasPlayerInteractedSettlement(s))
+                    .ThenBy(s => DistanceToClosestPlayerSettlement(s.Tile) < 0 ? int.MaxValue : DistanceToClosestPlayerSettlement(s.Tile))
+                    .ThenByDescending(s => s.UpgradePoints - s.UpgradePointCostToNextTier)
+                    .FirstOrDefault();
+
+                if (settlement == null)
+                    break;
+
+                if (settlement.Upgrade())
+                {
+                    mechResources -= UpgradeCost;
+                    spendableResources -= UpgradeCost;
+                    upgraded++;
+                    MarkWorldObjectsDirty();
+                    // Re-register immediately because Upgrade replaces the world object.
+                    RegisterExistingWorldSettlements();
+                    continue;
+                }
+
+                break;
+            }
+
+            if (upgraded > 0)
+                Log.Message($"[MechanoidSettlements] Strategic upgrades completed: {upgraded}. Resources left={mechResources:F0}.");
+        }
+
+        private float ConstructionReserveForPriority()
+        {
+            // New T1 construction is priority #1. Keep enough resources for the next build cycle
+            // whenever the collective can still expand. Upgrades then spend everything above that reserve.
+            if (ActiveSettlementCount() >= MaxSettlements)
+                return 0f;
+
+            return NewBaseCost * NewBasesPerBuildCycle;
+        }
+
+        private bool WasPlayerInteractedSettlement(MechanoidSettlement settlement)
+        {
+            if (settlement == null || settlement.Tile < 0 || alertedSettlementTiles == null)
+                return false;
+
+            int prefix = settlement.Tile * 10;
+            return alertedSettlementTiles.Any(key => key >= prefix && key < prefix + 10);
+        }
+
+        private int ActiveSettlementCount()
+        {
+            PruneInvalidSettlementRecords();
+            return settlements.Count(s => s != null && s.WorldObjectRef != null && !s.WorldObjectRef.Destroyed);
+        }
+
+        private void PruneInvalidSettlementRecords()
+        {
+            if (settlements == null)
+            {
+                settlements = new List<MechanoidSettlement>();
+                return;
+            }
+
+            settlements.RemoveAll(s => s == null || s.Tile < 0 || (s.WorldObjectRef != null && s.WorldObjectRef.Destroyed && !WorldHasMechanoidSettlementAt(s.Tile)));
+
+            // Merge duplicate records for the same tile, keeping the most advanced/most progressed one.
+            settlements = settlements
+                .Where(s => s != null)
+                .GroupBy(s => s.Tile)
+                .Select(g => g.OrderByDescending(s => s.WorldObjectRef != null && !s.WorldObjectRef.Destroyed).ThenByDescending(s => s.Tier).ThenByDescending(s => s.UpgradePoints).First())
+                .ToList();
+        }
+
+        private bool WorldHasMechanoidSettlementAt(int tile)
+        {
+            return Find.WorldObjects.Settlements.Any(s => s != null && s.Tile == tile && s.Faction?.def?.defName == "MechanoidSettlers");
+        }
+
+        private bool IsTileOccupiedBySettlement(int tile)
+        {
+            return Find.WorldObjects.Settlements.Any(s => s != null && s.Tile == tile);
+        }
+
+        public void NotifyMechanoidSettlementRaided(MechanoidSettlementTier tier, int tile)
+        {
+            int alertKey = tile >= 0 ? tile * 10 + (int)tier : -1;
+            if (alertKey >= 0 && alertedSettlementTiles.Contains(alertKey))
+                return;
+
+            if (alertKey >= 0)
+                alertedSettlementTiles.Add(alertKey);
+
+            int gained = tier switch
+            {
+                MechanoidSettlementTier.FortressCore => 1000,
+                MechanoidSettlementTier.HiveCluster => 600,
+                _ => 350
+            };
+
+            raidPoints += gained;
+            lastPlayerMechRaidTick = Find.TickManager.TicksGame;
+            UpdateRetaliationSchedule();
+
+            if (tile >= 0)
+            {
+                Find.LetterStack.ReceiveLetter(
+                    "Механоиды засекли вторжение",
+                    $"Механоидный коллектив зарегистрировал атаку на объект уровня {MechanoidSettlementBaseGenerator.TierLabel(tier)}. Очки тревоги: {raidPoints:F0}.",
+                    LetterDefOf.ThreatSmall,
+                    new GlobalTargetInfo(tile)
+                );
+            }
+            else
+            {
+                Find.LetterStack.ReceiveLetter(
+                    "Механоиды засекли вторжение",
+                    $"Механоидный коллектив зарегистрировал атаку на объект уровня {MechanoidSettlementBaseGenerator.TierLabel(tier)}. Очки тревоги: {raidPoints:F0}.",
+                    LetterDefOf.ThreatSmall
+                );
+            }
+        }
+
+        private enum MechanoidAlertLevel
+        {
+            None,
+            Level1,
+            Level2,
+            Level3,
+            RedAlert,
+            ImmediateElimination
+        }
+
+        private MechanoidAlertLevel CurrentAlertLevel()
+        {
+            // Immediate elimination is reserved for future content and is intentionally not activated.
+            if (raidPoints > 16000f)
+                return MechanoidAlertLevel.RedAlert;
+            if (raidPoints >= 8000f)
+                return MechanoidAlertLevel.Level3;
+            if (raidPoints >= 2500f)
+                return MechanoidAlertLevel.Level2;
+            if (raidPoints >= 1000f)
+                return MechanoidAlertLevel.Level1;
+            return MechanoidAlertLevel.None;
+        }
+
+        private void UpdateRetaliationSchedule()
+        {
+            if (CurrentAlertLevel() == MechanoidAlertLevel.None)
+            {
+                nextRetaliationRaidTick = -1;
+                return;
+            }
+
+            if (nextRetaliationRaidTick < 0)
+                nextRetaliationRaidTick = Find.TickManager.TicksGame + 7 * GenDate.TicksPerDay;
+        }
+
+        private void TryLaunchScheduledRetaliationRaid()
+        {
+            if (nextRetaliationRaidTick < 0 || Find.TickManager.TicksGame < nextRetaliationRaidTick)
+                return;
+
+            MechanoidAlertLevel level = CurrentAlertLevel();
+            if (level == MechanoidAlertLevel.None)
+            {
+                nextRetaliationRaidTick = -1;
+                return;
+            }
+
+            if (TryLaunchRetaliationRaid(level))
+                nextRetaliationRaidTick = Find.TickManager.TicksGame + RetaliationIntervalTicks(level);
+            else
+                nextRetaliationRaidTick = Find.TickManager.TicksGame + GenDate.TicksPerDay;
+        }
+
+        private int RetaliationIntervalTicks(MechanoidAlertLevel level)
+        {
+            if (level == MechanoidAlertLevel.ImmediateElimination)
+                return 3 * GenDate.TicksPerDay;
+            return 7 * GenDate.TicksPerDay;
+        }
+
+        private bool TryLaunchRetaliationRaid(MechanoidAlertLevel level)
+        {
+            Map map = Find.Maps.Where(m => m != null && m.IsPlayerHome)
+                .OrderByDescending(m => StorytellerUtility.DefaultThreatPointsNow(m))
+                .FirstOrDefault();
+            if (map == null)
+                return false;
+
+            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
+            if (faction == null)
+                return false;
+
+            float points = RetaliationPointsFor(level);
+            List<Pawn> pawns = GenerateMechanoidRaidPawns(faction, points);
+            if (pawns.NullOrEmpty())
+                return false;
+
+            IntVec3 spawnCenter;
+            if (!RCellFinder.TryFindRandomPawnEntryCell(out spawnCenter, map, 0.35f))
+                spawnCenter = CellFinder.RandomEdgeCell(map);
+
+            foreach (Pawn pawn in pawns)
+            {
+                IntVec3 loc = CellFinder.RandomClosewalkCellNear(spawnCenter, map, 6);
+                GenSpawn.Spawn(pawn, loc, map);
+            }
+
+            LordMaker.MakeNewLord(faction, new LordJob_AssaultColony(faction), map, pawns);
+
+            Find.LetterStack.ReceiveLetter(
+                "Ответный рейд механоидов",
+                $"Механоидный коллектив начал карательный рейд. Уровень тревоги: {AlertLevelLabel(level)}. Сила рейда: {points:F0}.",
+                LetterDefOf.ThreatBig,
+                new GlobalTargetInfo(spawnCenter, map)
+            );
+
+            Log.Message($"[MechanoidSettlements] Retaliation raid launched. Level={level}, points={points:F0}, pawns={pawns.Count}.");
+            return true;
+        }
+
+        private float RetaliationPointsFor(MechanoidAlertLevel level)
+        {
+            float points;
+            float cap;
+            switch (level)
+            {
+                case MechanoidAlertLevel.Level1:
+                    points = 2000f + raidPoints;
+                    cap = 12000f;
+                    break;
+                case MechanoidAlertLevel.Level2:
+                    points = 5000f + raidPoints;
+                    cap = 15000f;
+                    break;
+                case MechanoidAlertLevel.Level3:
+                    points = 10000f + raidPoints;
+                    cap = -1f;
+                    break;
+                case MechanoidAlertLevel.RedAlert:
+                    points = 12000f + raidPoints;
+                    cap = -1f;
+                    break;
+                case MechanoidAlertLevel.ImmediateElimination:
+                    points = 12000f + raidPoints;
+                    cap = -1f;
+                    break;
+                default:
+                    points = 0f;
+                    cap = 0f;
+                    break;
+            }
+
+            if (cap > 0f)
+                points = Mathf.Min(points, cap);
+            return Mathf.Max(0f, points);
+        }
+
+        private string AlertLevelLabel(MechanoidAlertLevel level)
+        {
+            switch (level)
+            {
+                case MechanoidAlertLevel.Level1: return "1";
+                case MechanoidAlertLevel.Level2: return "2";
+                case MechanoidAlertLevel.Level3: return "3";
+                case MechanoidAlertLevel.RedAlert: return "красная тревога";
+                case MechanoidAlertLevel.ImmediateElimination: return "немедленная ликвидация";
+                default: return "нет";
+            }
+        }
+
+        private List<Pawn> GenerateMechanoidRaidPawns(Faction faction, float points)
+        {
+            List<PawnKindDef> kinds = MechanoidRaidPawnKinds();
+            List<Pawn> result = new List<Pawn>();
+            if (kinds.Count == 0)
+                return result;
+
+            float budget = Mathf.Max(300f, points);
+            int safety = 0;
+            while (budget > 0f && result.Count < 80 && safety++ < 160)
+            {
+                PawnKindDef kind = kinds.Where(k => k != null && k.combatPower <= budget * 1.25f)
+                    .DefaultIfEmpty(kinds.RandomElement())
+                    .RandomElementByWeight(k => Mathf.Max(1f, k.combatPower));
+
+                if (kind == null)
+                    break;
+
+                try
+                {
+                    Pawn pawn = PawnGenerator.GeneratePawn(kind, faction);
+                    if (pawn != null && IsMechanoidPawn(pawn))
+                    {
+                        result.Add(pawn);
+                        budget -= Mathf.Max(50f, kind.combatPower);
+                    }
+                    else if (pawn != null)
+                    {
+                        pawn.Destroy(DestroyMode.Vanish);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("[MechanoidSettlements] Failed to generate retaliation mech pawn " + kind.defName + ": " + ex.Message);
+                    budget -= Mathf.Max(50f, kind.combatPower);
+                }
+            }
+
+            return result;
+        }
+
+        private static bool IsMechanoidPawn(Pawn pawn)
+        {
+            try
+            {
+                if (pawn?.RaceProps?.IsMechanoid == true)
+                    return true;
+            }
+            catch { }
+            return pawn?.kindDef?.defName?.StartsWith("Mech_") == true;
+        }
+
+        private List<PawnKindDef> MechanoidRaidPawnKinds()
+        {
+            string[] names =
+            {
+                "Mech_Militor", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron",
+                "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner",
+                "Mech_Diabolus", "Mech_Warqueen", "Mech_Apocriton"
+            };
+
+            List<PawnKindDef> kinds = new List<PawnKindDef>();
+            foreach (string name in names)
+            {
+                PawnKindDef kind = DefDatabase<PawnKindDef>.GetNamedSilentFail(name);
+                if (kind != null)
+                    kinds.Add(kind);
+            }
+            return kinds;
+        }
+
+        private IEnumerable<int> CurrentPlayerHomeTiles()
+        {
+            HashSet<int> tiles = new HashSet<int>();
+
+            foreach (Map map in Find.Maps)
+            {
+                if (map != null && map.IsPlayerHome && map.Tile >= 0)
+                    tiles.Add(map.Tile);
+            }
+
+            foreach (Settlement settlement in Find.WorldObjects.Settlements)
+            {
+                if (settlement?.Faction == Faction.OfPlayer && settlement.Tile >= 0)
+                    tiles.Add(settlement.Tile);
+            }
+
+            return tiles;
+        }
+
+        private int DistanceToClosestPlayerSettlement(int tile)
+        {
+            if (tile < 0)
+                return -1;
+
+            int best = int.MaxValue;
+            foreach (int playerTile in CurrentPlayerHomeTiles())
+            {
+                if (playerTile < 0)
+                    continue;
+                int distance = Find.WorldGrid.TraversalDistanceBetween(tile, playerTile);
+                if (distance < best)
+                    best = distance;
+            }
+
+            return best == int.MaxValue ? -1 : best;
         }
 
         public bool HasNearbyMechanoidSettlement(int playerTile, int radius)
@@ -1486,78 +2253,14 @@ namespace MechanoidSettlements
 
         public bool TrySpawnOutpostNearPlayerSettlement(int playerTile)
         {
-            return TryEnsureTierClusterNearPlayerSettlement(playerTile) > 0;
+            // Legacy API kept for compatibility. The new construction system handles this.
+            return false;
         }
 
         public int TryEnsureTierClusterNearPlayerSettlement(int playerTile)
         {
-            // Disabled by design: mechanoid settlements should not be force-spawned around
-            // every player settlement. World generation, incidents, and expansion handle spawning.
+            // Legacy API kept for compatibility. The new construction system handles this.
             return 0;
-        }
-
-        private bool TrySpawnTierNearPlayerSettlement(int playerTile, MechanoidSettlementTier tier, int minRadius, int maxRadius, int minDistanceToOther)
-        {
-            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
-            if (faction == null)
-                return false;
-
-            if (HasMechanoidSettlementOfTierNear(playerTile, tier, maxRadius))
-                return false;
-
-            List<int> candidates = TilesInRadius(playerTile, maxRadius)
-                .Where(tile => tile != playerTile)
-                .Where(tile =>
-                {
-                    int distance = Find.WorldGrid.TraversalDistanceBetween(playerTile, tile);
-                    return distance >= minRadius && distance <= maxRadius;
-                })
-                .Where(tile => IsUsableSettlementTile(tile, faction))
-                .Where(tile => !IsTooCloseToAnyMechanoidSettlement(tile, minDistanceToOther))
-                .InRandomOrder()
-                .ToList();
-
-            foreach (int tile in candidates)
-            {
-                var settlement = new MechanoidSettlement();
-                settlement.Initialize(tile, tier);
-                RegisterSettlement(settlement);
-                settlement.SpawnWorldObject();
-                Log.Message($"[MechanoidSettlements] Nearby {MechanoidSettlementBaseGenerator.TierLabel(tier)} spawned around player settlement at tile {tile} (radius {minRadius}-{maxRadius}).");
-                return true;
-            }
-
-            Log.Warning($"[MechanoidSettlements] Could not find a valid tile {minRadius}-{maxRadius} tiles from player settlement for {MechanoidSettlementBaseGenerator.TierLabel(tier)}.");
-            return false;
-        }
-
-        private bool HasMechanoidSettlementOfTierNear(int playerTile, MechanoidSettlementTier tier, int maxRadius)
-        {
-            if (playerTile < 0)
-                return false;
-
-            foreach (MechanoidSettlement settlement in settlements)
-            {
-                if (settlement == null || settlement.Tile < 0 || settlement.Tier != tier)
-                    continue;
-
-                if (Find.WorldGrid.TraversalDistanceBetween(playerTile, settlement.Tile) <= maxRadius)
-                    return true;
-            }
-
-            foreach (Settlement worldSettlement in Find.WorldObjects.Settlements)
-            {
-                if (worldSettlement?.Faction?.def?.defName != "MechanoidSettlers")
-                    continue;
-
-                if (MechanoidSettlementBaseGenerator.TierFromWorldObject(worldSettlement) != tier)
-                    continue;
-
-                if (Find.WorldGrid.TraversalDistanceBetween(playerTile, worldSettlement.Tile) <= maxRadius)
-                    return true;
-            }
-
-            return false;
         }
 
         private bool IsTooCloseToAnyMechanoidSettlement(int tile, int minDistance)
@@ -1588,6 +2291,9 @@ namespace MechanoidSettlements
             HashSet<int> visited = new HashSet<int>();
             Queue<int> open = new Queue<int>();
             List<int> result = new List<int>();
+
+            if (origin < 0)
+                return result;
 
             visited.Add(origin);
             open.Enqueue(origin);
@@ -1622,9 +2328,9 @@ namespace MechanoidSettlements
             {
                 method.Invoke(Find.WorldGrid, new object[] { tile, outNeighbors });
             }
-            catch (Exception ex)
+            catch
             {
-                Log.Warning("[MechanoidSettlements] Failed to read world tile neighbors: " + ex.Message);
+                // No log spam. Neighbor lookup failure just means no nearby construction this cycle.
             }
         }
 
@@ -1650,125 +2356,32 @@ namespace MechanoidSettlements
             return true;
         }
 
-        public WorldComponent_MechanoidSettlements(World world) : base(world)
-        {
-            ticksUntilNextExpansion = ExpansionCheckIntervalDays * GenDate.TicksPerDay;
-        }
-
-        public override void WorldComponentTick()
-        {
-            base.WorldComponentTick();
-
-            ticksUntilNextExpansion--;
-            if (ticksUntilNextExpansion <= 0)
-            {
-                ticksUntilNextExpansion = ExpansionCheckIntervalDays * GenDate.TicksPerDay;
-                TryExpand();
-            }
-        }
-
-        private void TryExpand()
-        {
-            if (settlements.Count >= MaxSettlements)
-                return;
-
-            // Probability scales with game progress
-            float daysPassed = (float)GenDate.DaysPassed;
-            float spawnChance = Mathf.Clamp01((daysPassed - 60f) / 300f) * 0.4f;
-
-            if (Rand.Chance(spawnChance))
-            {
-                TrySpawnNewSettlement();
-            }
-
-            // Try to upgrade existing outposts
-            foreach (var s in settlements.ToList())
-            {
-                s.TryUpgrade();
-            }
-        }
-
-        private void TrySpawnNewSettlement()
-        {
-            int playerTile = Find.AnyPlayerHomeMap?.Tile ?? -1;
-            if (playerTile < 0) return;
-
-            // Find a valid tile
-            int candidateTile = FindValidTile(playerTile);
-            if (candidateTile < 0) return;
-
-            var settlement = new MechanoidSettlement();
-            settlement.Initialize(candidateTile, ChooseTierForNewSettlement());
-            RegisterSettlement(settlement);
-            settlement.SpawnWorldObject();
-
-            Find.LetterStack.ReceiveLetter(
-                "MS_SettlementFounded".Translate(),
-                "MS_SettlementFoundedDesc".Translate(),
-                LetterDefOf.ThreatSmall,
-                new GlobalTargetInfo(candidateTile)
-            );
-
-            Log.Message($"[MechanoidSettlements] New outpost spawned at tile {candidateTile}");
-        }
-
-        private MechanoidSettlementTier ChooseTierForNewSettlement()
-        {
-            float points = MechanoidSettlementBaseGeneratorSafeThreatPoints();
-            if (points >= 2800f && Rand.Chance(0.18f))
-                return MechanoidSettlementTier.FortressCore;
-            if (points >= 1200f && Rand.Chance(0.35f))
-                return MechanoidSettlementTier.HiveCluster;
-            return MechanoidSettlementTier.Outpost;
-        }
-
-        private float MechanoidSettlementBaseGeneratorSafeThreatPoints()
+        private static void MarkWorldObjectsDirty()
         {
             try
             {
-                Map home = Find.Maps.Where(m => m.IsPlayerHome).OrderByDescending(m => StorytellerUtility.DefaultThreatPointsNow(m)).FirstOrDefault();
-                return home == null ? 800f : StorytellerUtility.DefaultThreatPointsNow(home);
+                object renderer = Find.World?.renderer;
+                if (renderer == null)
+                    return;
+
+                MethodInfo setAllDirty = AccessTools.Method(renderer.GetType(), "SetAllLayersDirty");
+                if (setAllDirty != null)
+                {
+                    setAllDirty.Invoke(renderer, null);
+                    return;
+                }
+
+                MethodInfo setDirty = renderer.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .FirstOrDefault(m => m.Name == "SetDirty" && m.GetParameters().Length == 0);
+                setDirty?.Invoke(renderer, null);
             }
-            catch
-            {
-                return 800f;
-            }
-        }
-
-        private int FindValidTile(int playerTile)
-        {
-            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
-            if (faction == null)
-                return -1;
-
-            const int Attempts = 200;
-            for (int i = 0; i < Attempts; i++)
-            {
-                int tile = TileFinder.RandomSettlementTileFor(faction);
-                if (tile < 0) continue;
-
-                // Minimum distance from player
-                if (Find.WorldGrid.TraversalDistanceBetween(tile, playerTile) < MinDistanceFromPlayer)
-                    continue;
-
-                // Minimum distance between tracked mechanoid settlements
-                bool tooClose = settlements.Any(s =>
-                    Find.WorldGrid.TraversalDistanceBetween(tile, s.Tile) < MinDistanceBetweenSettlements);
-                if (tooClose) continue;
-
-                // Also avoid vanilla-generated settlements from the same faction.
-                bool tooCloseToWorldObject = Find.WorldObjects.Settlements.Any(s =>
-                    s?.Faction?.def?.defName == "MechanoidSettlers" &&
-                    Find.WorldGrid.TraversalDistanceBetween(tile, s.Tile) < MinDistanceBetweenSettlements);
-                if (tooCloseToWorldObject) continue;
-
-                return tile;
-            }
-            return -1;
+            catch { }
         }
 
         public void RemoveSettlement(MechanoidSettlement s)
         {
+            if (s == null)
+                return;
             settlements.Remove(s);
             Log.Message($"[MechanoidSettlements] Settlement at tile {s.Tile} destroyed.");
         }
@@ -1777,9 +2390,32 @@ namespace MechanoidSettlements
         {
             base.ExposeData();
             Scribe_Collections.Look(ref settlements, "settlements", LookMode.Deep);
-            Scribe_Values.Look(ref ticksUntilNextExpansion, "ticksUntilNextExpansion", 0);
+            Scribe_Values.Look(ref ticksUntilNextBuildCycle, "ticksUntilNextBuildCycle", BuildIntervalDays * GenDate.TicksPerDay);
+            Scribe_Values.Look(ref ticksUntilNextProductionCycle, "ticksUntilNextProductionCycle", ProductionIntervalDays * GenDate.TicksPerDay);
+            Scribe_Values.Look(ref ticksUntilNextDailyStrategicTick, "ticksUntilNextDailyStrategicTick", GenDate.TicksPerDay);
+            Scribe_Values.Look(ref nextRetaliationRaidTick, "nextRetaliationRaidTick", -1);
+            Scribe_Values.Look(ref starterStockpileGranted, "starterStockpileGranted", false);
+            Scribe_Values.Look(ref mechResources, "mechResources", 0f);
+            Scribe_Values.Look(ref productionPoints, "productionPoints", 0f);
+            Scribe_Values.Look(ref raidPoints, "raidPoints", 0f);
+            Scribe_Values.Look(ref lastPlayerMechRaidTick, "lastPlayerMechRaidTick", -99999999);
+            Scribe_Collections.Look(ref alertedSettlementTiles, "alertedSettlementTiles", LookMode.Value);
+
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                if (settlements == null)
+                    settlements = new List<MechanoidSettlement>();
+                if (alertedSettlementTiles == null)
+                    alertedSettlementTiles = new List<int>();
+
+                // Save compatibility for the first versions of the strategic system:
+                // do not make players wait a full old timer before the corrected build cycle runs.
+                ticksUntilNextBuildCycle = Mathf.Min(ticksUntilNextBuildCycle, GenDate.TicksPerDay);
+                ticksUntilNextDailyStrategicTick = Mathf.Min(ticksUntilNextDailyStrategicTick, GenDate.TicksPerDay);
+            }
         }
     }
+
 
     // ═══════════════════════════════════════════════════════════════════
     //  SETTLEMENT DATA
@@ -1797,16 +2433,29 @@ namespace MechanoidSettlements
         public int Tile;
         public MechanoidSettlementTier Tier;
         public int AgeTicks;
+        public float UpgradePoints;
         public WorldObject WorldObjectRef;
 
-        // Ticks required before upgrade attempt
-        private static readonly int[] UpgradeThresholds = { 30, 90 }; // days
+        public bool CanUpgrade => Tier != MechanoidSettlementTier.FortressCore;
+
+        public float UpgradePointCostToNextTier
+        {
+            get
+            {
+                if (Tier == MechanoidSettlementTier.Outpost)
+                    return 1000f;
+                if (Tier == MechanoidSettlementTier.HiveCluster)
+                    return 1500f;
+                return float.MaxValue;
+            }
+        }
 
         public void Initialize(int tile, MechanoidSettlementTier tier)
         {
             Tile = tile;
             Tier = tier;
             AgeTicks = 0;
+            UpgradePoints = 0f;
         }
 
         private void TrySetSettlementName(Settlement settlement)
@@ -1857,30 +2506,29 @@ namespace MechanoidSettlements
             TrySetSettlementName(wo);
             Find.WorldObjects.Add(wo);
             WorldObjectRef = wo;
+            MarkWorldObjectsDirtyCompat();
         }
 
         public void TryUpgrade()
         {
-            if (Tier == MechanoidSettlementTier.FortressCore) return;
-
-            AgeTicks += GenDate.TicksPerDay * 15; // add per-check interval
-            int daysOld = AgeTicks / GenDate.TicksPerDay;
-            int threshold = UpgradeThresholds[(int)Tier];
-
-            if (daysOld >= threshold && Rand.Chance(0.3f))
-            {
+            // Legacy incident API. Strategic upgrades are normally handled by the world component.
+            if (CanUpgrade && UpgradePoints >= UpgradePointCostToNextTier)
                 Upgrade();
-            }
         }
 
-        private void Upgrade()
+        public bool Upgrade()
         {
+            if (!CanUpgrade)
+                return false;
+            if (UpgradePoints < UpgradePointCostToNextTier)
+                return false;
+
+            UpgradePoints -= UpgradePointCostToNextTier;
             Tier++;
-            // Remove old world object
+
             if (WorldObjectRef != null && !WorldObjectRef.Destroyed)
                 WorldObjectRef.Destroy();
 
-            // Spawn upgraded one
             SpawnWorldObject();
 
             Find.LetterStack.ReceiveLetter(
@@ -1890,7 +2538,8 @@ namespace MechanoidSettlements
                 new GlobalTargetInfo(Tile)
             );
 
-            Log.Message($"[MechanoidSettlements] Settlement upgraded to {Tier} at tile {Tile}");
+            Log.Message($"[MechanoidSettlements] Settlement upgraded to {Tier} at tile {Tile}. Remaining upgrade points={UpgradePoints:F0}.");
+            return true;
         }
 
         private WorldObjectDef TierToWorldObjectDef()
@@ -1904,14 +2553,27 @@ namespace MechanoidSettlements
             };
         }
 
+        private static void MarkWorldObjectsDirtyCompat()
+        {
+            try
+            {
+                object renderer = Find.World?.renderer;
+                MethodInfo setAllDirty = renderer == null ? null : AccessTools.Method(renderer.GetType(), "SetAllLayersDirty");
+                setAllDirty?.Invoke(renderer, null);
+            }
+            catch { }
+        }
+
         public void ExposeData()
         {
             Scribe_Values.Look(ref Tile, "tile", 0);
             Scribe_Values.Look(ref Tier, "tier", MechanoidSettlementTier.Outpost);
             Scribe_Values.Look(ref AgeTicks, "ageTicks", 0);
+            Scribe_Values.Look(ref UpgradePoints, "upgradePoints", 0f);
             Scribe_References.Look(ref WorldObjectRef, "worldObjectRef");
         }
     }
+
 
     // ═══════════════════════════════════════════════════════════════════
     //  DEF SHORTCUTS — cached references to XML defs
@@ -2626,10 +3288,11 @@ namespace MechanoidSettlements
 
             SpawnBuilding(node, c, map, faction, null);
 
-            if (tier >= MechanoidSettlementTier.HiveCluster)
+            if (tier >= MechanoidSettlementTier.HiveCluster && unstablePowerCell != null)
             {
-                SpawnBuilding(unstablePowerCell, c + new IntVec3(-3, 0, 0), map, faction, null);
-                SpawnBuilding(unstablePowerCell, c + new IntVec3(3, 0, 0), map, faction, null);
+                // One unstable cell is enough as a core prop. Multiple large power-transmitter cells
+                // overlapped and spammed "Two power nets on the same cell" in heavily modded builds.
+                SpawnBuilding(unstablePowerCell, c + new IntVec3(-6, 0, 0), map, faction, null);
             }
 
             if (tier == MechanoidSettlementTier.FortressCore)
@@ -2878,7 +3541,7 @@ namespace MechanoidSettlements
             if (conduit == null || !cell.InBounds(map))
                 return;
 
-            if (cell.GetThingList(map).Any(t => t.def == conduit))
+            if (cell.GetThingList(map).Any(t => t.def == conduit || t.TryGetComp<CompPowerTrader>() != null || t.TryGetComp<CompPowerBattery>() != null))
                 return;
 
             try
@@ -3426,16 +4089,6 @@ namespace MechanoidSettlements
     public class GameComponent_MechanoidInit : GameComponent
     {
         private bool initialized = false;
-        private List<int> processedPlayerSettlementTiles = new List<int>();
-        private int ticksUntilNextPlayerSettlementCheck = 0;
-
-        // Retaliation system: when a player enters mechanoid sites, the collective notices
-        // and schedules several wave attacks against a player home map. Kept here to avoid
-        // adding another save component while preserving compatibility with existing saves.
-        private List<int> alertedSettlementTiles = new List<int>();
-        private int mechanoidAlertLevel = 0;
-        private int nextRetaliationTick = -1;
-        private int retaliationWave = 0;
 
         public GameComponent_MechanoidInit(Game game) : base() { }
 
@@ -3452,126 +4105,13 @@ namespace MechanoidSettlements
         public override void GameComponentTick()
         {
             base.GameComponentTick();
-            // Nearby forced settlement spawning was removed. It could repeatedly scan world tiles
-            // and spam logs on maps where no valid nearby cells existed.
-
-            TryRunRetaliationSchedule();
+            // Old immediate retaliation-wave and forced-nearby-spawn systems are removed.
+            // Strategic construction, alert decay, upgrades, and weekly raids live in WorldComponent_MechanoidSettlements.
         }
 
         public void NotifyMechanoidSettlementEntered(MechanoidSettlementTier tier, int tile)
         {
-            if (tile >= 0 && alertedSettlementTiles.Contains(tile))
-                return;
-
-            if (tile >= 0)
-                alertedSettlementTiles.Add(tile);
-
-            int alertGain = tier switch
-            {
-                MechanoidSettlementTier.FortressCore => 6,
-                MechanoidSettlementTier.HiveCluster => 3,
-                _ => 1
-            };
-
-            mechanoidAlertLevel = Mathf.Clamp(mechanoidAlertLevel + alertGain, 0, 30);
-
-            if (nextRetaliationTick < 0)
-            {
-                retaliationWave = 0;
-                nextRetaliationTick = Find.TickManager.TicksGame + 30000;
-
-                Find.LetterStack.ReceiveLetter(
-                    "Механоиды засекли колонию",
-                    "Механоидный коллектив зарегистрировал вторжение в свой объект. В ближайшее время возможны ответные волновые высадки.",
-                    LetterDefOf.ThreatSmall
-                );
-            }
-        }
-
-        private void TryRunRetaliationSchedule()
-        {
-            if (nextRetaliationTick < 0 || Find.TickManager.TicksGame < nextRetaliationTick)
-                return;
-
-            if (TryLaunchRetaliationWave())
-            {
-                retaliationWave++;
-                if (retaliationWave >= 3)
-                {
-                    nextRetaliationTick = -1;
-                    retaliationWave = 0;
-                    mechanoidAlertLevel = Mathf.Max(0, mechanoidAlertLevel - 4);
-                }
-                else
-                {
-                    nextRetaliationTick = Find.TickManager.TicksGame + (retaliationWave == 1 ? 30000 : 45000);
-                }
-            }
-            else
-            {
-                // Retry later instead of ticking every frame if no home map / spawn cell is available.
-                nextRetaliationTick = Find.TickManager.TicksGame + 15000;
-            }
-        }
-
-        private bool TryLaunchRetaliationWave()
-        {
-            Map map = Find.Maps.Where(m => m != null && m.IsPlayerHome).OrderByDescending(m => StorytellerUtility.DefaultThreatPointsNow(m)).FirstOrDefault();
-            if (map == null)
-                return false;
-
-            Faction faction = MechanoidFactionUtility.EnsureFactionExists();
-            if (faction == null || !faction.HostileTo(Faction.OfPlayer))
-                return false;
-
-            float colonyPoints = Mathf.Max(400f, StorytellerUtility.DefaultThreatPointsNow(map));
-            float alertMultiplier = 0.85f + mechanoidAlertLevel * 0.12f + retaliationWave * 0.55f;
-            float points = Mathf.Clamp(colonyPoints * alertMultiplier, 300f, colonyPoints * 4.5f);
-
-            IncidentParms raidParms = StorytellerUtility.DefaultParmsNow(IncidentCategoryDefOf.ThreatBig, map);
-            raidParms.faction = faction;
-            raidParms.points = points;
-            raidParms.raidStrategy = RaidStrategyDefOf.ImmediateAttack;
-            raidParms.raidArrivalMode = PawnsArrivalModeDefOf.EdgeWalkIn;
-
-            List<Pawn> pawns;
-            try
-            {
-                pawns = PawnGroupMakerUtility.GeneratePawns(
-                    IncidentParmsUtility.GetDefaultPawnGroupMakerParms(PawnGroupKindDefOf.Combat, raidParms),
-                    warnOnZeroResults: false
-                ).ToList();
-            }
-            catch (Exception ex)
-            {
-                Log.Warning("[MechanoidSettlements] Failed to generate retaliation wave pawns: " + ex.Message);
-                return false;
-            }
-
-            if (pawns.NullOrEmpty())
-                return false;
-
-            IntVec3 spawnCenter;
-            if (!RCellFinder.TryFindRandomPawnEntryCell(out spawnCenter, map, 0.35f))
-                spawnCenter = CellFinder.RandomEdgeCell(map);
-
-            foreach (Pawn pawn in pawns)
-            {
-                IntVec3 loc = CellFinder.RandomClosewalkCellNear(spawnCenter, map, 4);
-                GenSpawn.Spawn(pawn, loc, map);
-            }
-
-            LordMaker.MakeNewLord(faction, new LordJob_AssaultColony(faction), map, pawns);
-
-            Find.LetterStack.ReceiveLetter(
-                "Механоидная волна " + (retaliationWave + 1),
-                "Механоиды начали ответную высадку после обнаружения активности у своих поселений. Сила волны: " + points.ToString("F0") + ".",
-                LetterDefOf.ThreatBig,
-                new GlobalTargetInfo(spawnCenter, map)
-            );
-
-            Log.Message($"[MechanoidSettlements] Retaliation wave {retaliationWave + 1}/3 launched. Alert={mechanoidAlertLevel}, points={points:F0}.");
-            return true;
+            Find.World?.GetComponent<WorldComponent_MechanoidSettlements>()?.NotifyMechanoidSettlementRaided(tier, tile);
         }
 
         private void TryInitialSpawn()
@@ -3584,79 +4124,14 @@ namespace MechanoidSettlements
             }
 
             var comp = Find.World?.GetComponent<WorldComponent_MechanoidSettlements>();
-            if (comp == null)
-                return;
-
-            comp.RegisterExistingWorldSettlements();
-        }
-
-        private int ProcessPlayerSettlementProximitySpawns(bool sendLetter)
-        {
-            var comp = Find.World?.GetComponent<WorldComponent_MechanoidSettlements>();
-            if (comp == null)
-                return 0;
-
-            int spawned = 0;
-            foreach (int playerTile in CurrentPlayerHomeTiles())
-            {
-                if (playerTile < 0)
-                    continue;
-
-                int newlySpawned = comp.TryEnsureTierClusterNearPlayerSettlement(playerTile);
-                if (newlySpawned > 0)
-                    spawned += newlySpawned;
-
-                if (!processedPlayerSettlementTiles.Contains(playerTile))
-                    processedPlayerSettlementTiles.Add(playerTile);
-            }
-
-            if (sendLetter && spawned > 0)
-            {
-                Find.LetterStack.ReceiveLetter(
-                    "MS_InitialSettlements".Translate(),
-                    "MS_InitialSettlementsDesc".Translate(spawned),
-                    LetterDefOf.ThreatSmall
-                );
-            }
-
-            return spawned;
-        }
-
-        private IEnumerable<int> CurrentPlayerHomeTiles()
-        {
-            HashSet<int> tiles = new HashSet<int>();
-
-            foreach (Map map in Find.Maps)
-            {
-                if (map != null && map.IsPlayerHome && map.Tile >= 0)
-                    tiles.Add(map.Tile);
-            }
-
-            foreach (Settlement settlement in Find.WorldObjects.Settlements)
-            {
-                if (settlement?.Faction == Faction.OfPlayer && settlement.Tile >= 0)
-                    tiles.Add(settlement.Tile);
-            }
-
-            return tiles;
+            comp?.RegisterExistingWorldSettlements();
         }
 
         public override void ExposeData()
         {
             base.ExposeData();
             Scribe_Values.Look(ref initialized, "initialized", false);
-            Scribe_Collections.Look(ref processedPlayerSettlementTiles, "processedPlayerSettlementTiles", LookMode.Value);
-            Scribe_Values.Look(ref ticksUntilNextPlayerSettlementCheck, "ticksUntilNextPlayerSettlementCheck", 0);
-            Scribe_Collections.Look(ref alertedSettlementTiles, "alertedSettlementTiles", LookMode.Value);
-            Scribe_Values.Look(ref mechanoidAlertLevel, "mechanoidAlertLevel", 0);
-            Scribe_Values.Look(ref nextRetaliationTick, "nextRetaliationTick", -1);
-            Scribe_Values.Look(ref retaliationWave, "retaliationWave", 0);
-
-            if (Scribe.mode == LoadSaveMode.PostLoadInit && processedPlayerSettlementTiles == null)
-                processedPlayerSettlementTiles = new List<int>();
-            if (Scribe.mode == LoadSaveMode.PostLoadInit && alertedSettlementTiles == null)
-                alertedSettlementTiles = new List<int>();
         }
-    }
+}
 
 }

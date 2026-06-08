@@ -14,7 +14,7 @@ The mechanoid faction now has a persistent presence on this world. Expect increa
       <li>Map_PlayerHome</li>
     </targetTags>
     <workerClass>MechanoidSettlements.IncidentWorker_MechanoidFoundSettlement</workerClass>
-    <baseChance>1.5</baseChance>
+    <baseChance>0</baseChance>
     <minRefireDays>30</minRefireDays>
     <minThreatPoints>300</minThreatPoints>
   </IncidentDef>
@@ -46,7 +46,7 @@ Expect more frequent and larger raids from this upgraded installation.</letterTe
       <li>Map_PlayerHome</li>
     </targetTags>
     <workerClass>MechanoidSettlements.IncidentWorker_MechanoidSettlementRaid</workerClass>
-    <baseChance>2.5</baseChance>
+    <baseChance>0</baseChance>
     <minRefireDays>5</minRefireDays>
     <minThreatPoints>200</minThreatPoints>
   </IncidentDef>
