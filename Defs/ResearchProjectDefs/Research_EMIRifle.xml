@@ -3,7 +3,7 @@
   <ResearchProjectDef>
     <defName>MS_EMIRifleResearch</defName>
     <label>ЭМИ вооружение</label>
-    <description>Разработка специализированной серии ЭМИ оружия: винтовки, пулемета и снайперской винтовки для поражения механоидов и турелей.</description>
+    <description>Разработка специализированной серии ЭМИ оружия: винтовки, пулемета, снайперской винтовки и улучшенного гранатомета для поражения механоидов и турелей.</description>
     <baseCost>8000</baseCost>
     <tab>Main</tab>
     <techLevel>Spacer</techLevel>

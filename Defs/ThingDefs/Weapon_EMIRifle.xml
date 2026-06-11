@@ -8,7 +8,7 @@
       <texPath>Things/Projectile/EMIPulse</texPath>
       <graphicClass>Graphic_Single</graphicClass>
       <shaderType>TransparentPostLight</shaderType>
-      <drawSize>(0.55,0.18)</drawSize>
+      <drawSize>(0.18,0.55)</drawSize>
     </graphicData>
     <projectile>
       <damageDef>Bullet</damageDef>
@@ -107,7 +107,7 @@
       <texPath>Things/Projectile/EMIPulse</texPath>
       <graphicClass>Graphic_Single</graphicClass>
       <shaderType>TransparentPostLight</shaderType>
-      <drawSize>(0.65,0.20)</drawSize>
+      <drawSize>(0.20,0.65)</drawSize>
     </graphicData>
     <projectile>
       <damageDef>Bullet</damageDef>
@@ -209,7 +209,7 @@
       <texPath>Things/Projectile/EMIPulse</texPath>
       <graphicClass>Graphic_Single</graphicClass>
       <shaderType>TransparentPostLight</shaderType>
-      <drawSize>(0.75,0.22)</drawSize>
+      <drawSize>(0.22,0.75)</drawSize>
     </graphicData>
     <projectile>
       <damageDef>Bullet</damageDef>
@@ -300,6 +300,107 @@
         </capacities>
         <power>9</power>
         <cooldownTime>2</cooldownTime>
+      </li>
+    </tools>
+  </ThingDef>
+  <ThingDef ParentName="BaseBullet">
+    <defName>MS_Projectile_AdvancedEMIGrenade</defName>
+    <label>улучшенная ЭМИ граната</label>
+    <thingClass>Projectile_Explosive</thingClass>
+    <graphicData>
+      <texPath>Things/Projectile/EMIPulse</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <shaderType>TransparentPostLight</shaderType>
+      <drawSize>(0.30,0.90)</drawSize>
+    </graphicData>
+    <projectile>
+      <damageDef>EMP</damageDef>
+      <damageAmountBase>38</damageAmountBase>
+      <speed>28</speed>
+      <explosionRadius>3</explosionRadius>
+      <flyOverhead>true</flyOverhead>
+      <arcHeightFactor>0.5</arcHeightFactor>
+      <soundExplode>FragGrenade_Explode</soundExplode>
+    </projectile>
+  </ThingDef>
+  <ThingDef ParentName="BaseHumanMakeableGun">
+    <defName>MS_Gun_AdvancedEMIGrenadeLauncher</defName>
+    <label>Улучшенный ЭМИ гранатомет</label>
+    <description>Тяжелый гранатомет, запускающий улучшенные ЭМИ боеприпасы. Предназначен для выведения из строя групп механоидов и турелей мощным электромагнитным взрывом.</description>
+    <graphicData>
+      <texPath>Things/Item/Equipment/WeaponRanged/AdvancedEMIGrenadeLauncher</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <drawSize>(0.95,0.95)</drawSize>
+    </graphicData>
+    <techLevel>Spacer</techLevel>
+    <weaponClasses>
+      <li>Ranged</li>
+    </weaponClasses>
+    <weaponTags>
+      <li>SpacerGun</li>
+    </weaponTags>
+    <tradeTags>
+      <li>WeaponRanged</li>
+    </tradeTags>
+    <costList>
+      <ComponentSpacer>5</ComponentSpacer>
+      <ComponentIndustrial>12</ComponentIndustrial>
+      <Plasteel>80</Plasteel>
+      <Steel>55</Steel>
+      <Uranium>25</Uranium>
+    </costList>
+    <smeltProducts>
+      <Steel>10</Steel>
+      <Plasteel>12</Plasteel>
+      <Uranium>4</Uranium>
+      <ComponentIndustrial>2</ComponentIndustrial>
+    </smeltProducts>
+    <statBases>
+      <WorkToMake>46000</WorkToMake>
+      <Mass>7.2</Mass>
+      <AccuracyTouch>0.70</AccuracyTouch>
+      <AccuracyShort>0.76</AccuracyShort>
+      <AccuracyMedium>0.68</AccuracyMedium>
+      <AccuracyLong>0.52</AccuracyLong>
+      <RangedWeapon_Cooldown>4.00</RangedWeapon_Cooldown>
+    </statBases>
+    <recipeMaker>
+      <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <skillRequirements>
+        <Crafting>12</Crafting>
+      </skillRequirements>
+    </recipeMaker>
+    <verbs>
+      <li>
+        <verbClass>Verb_Shoot</verbClass>
+        <hasStandardCommand>true</hasStandardCommand>
+        <defaultProjectile>MS_Projectile_AdvancedEMIGrenade</defaultProjectile>
+        <warmupTime>2.5</warmupTime>
+        <range>30</range>
+        <burstShotCount>1</burstShotCount>
+        <ticksBetweenBurstShots>60</ticksBetweenBurstShots>
+        <forcedMissRadius>0.7</forcedMissRadius>
+        <muzzleFlashScale>10</muzzleFlashScale>
+        <soundCast>Shot_Launcher</soundCast>
+        <soundCastTail>GunTail_Heavy</soundCastTail>
+      </li>
+    </verbs>
+    <tools>
+      <li>
+        <label>корпус</label>
+        <capacities>
+          <li>Blunt</li>
+        </capacities>
+        <power>11</power>
+        <cooldownTime>2.4</cooldownTime>
+      </li>
+      <li>
+        <label>ствол</label>
+        <capacities>
+          <li>Poke</li>
+        </capacities>
+        <power>11</power>
+        <cooldownTime>2.4</cooldownTime>
       </li>
     </tools>
   </ThingDef>
