@@ -1,10 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <Defs>
-
   <ResearchProjectDef>
     <defName>MS_EMIRifleResearch</defName>
-    <label>ЭМИ винтовка</label>
-    <description>Разработка специализированной ЭМИ винтовки: оружия на базе энерговинтовки, предназначенного для поражения и оглушения механоидов.</description>
+    <label>ЭМИ вооружение</label>
+    <description>Разработка специализированной серии ЭМИ оружия: винтовки, пулемета и снайперской винтовки для поражения механоидов и турелей.</description>
     <baseCost>8000</baseCost>
     <tab>Main</tab>
     <techLevel>Spacer</techLevel>
@@ -14,5 +13,4 @@
     <researchViewX>16</researchViewX>
     <researchViewY>6</researchViewY>
   </ResearchProjectDef>
-
 </Defs>

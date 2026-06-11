@@ -1,6 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <Defs>
-
   <ThingDef>
     <defName>MS_Apparel_EgerSuit</defName>
     <label>комбинезон Егеря</label>
@@ -29,16 +28,16 @@
       <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
     </comps>
     <costList>
-      <DevilstrandCloth>65</DevilstrandCloth>
-      <Hyperweave>30</Hyperweave>
-      <Plasteel>10</Plasteel>
-      <ComponentSpacer>1</ComponentSpacer>
-      <ComponentIndustrial>2</ComponentIndustrial>
+      <DevilstrandCloth>130</DevilstrandCloth>
+      <Hyperweave>60</Hyperweave>
+      <Plasteel>20</Plasteel>
+      <ComponentSpacer>2</ComponentSpacer>
+      <ComponentIndustrial>4</ComponentIndustrial>
     </costList>
     <statBases>
       <MaxHitPoints>1000</MaxHitPoints>
       <Mass>5</Mass>
-      <Flammability>0.4</Flammability>
+      <Flammability>0</Flammability>
       <DeteriorationRate>2</DeteriorationRate>
       <ArmorRating_Sharp>1.10</ArmorRating_Sharp>
       <ArmorRating_Blunt>0.95</ArmorRating_Blunt>
@@ -82,7 +81,6 @@
       </skillRequirements>
     </recipeMaker>
   </ThingDef>
-
   <ThingDef>
     <defName>MS_Apparel_EgerArmor</defName>
     <label>броня Егеря</label>
@@ -94,7 +92,7 @@
     <selectable>true</selectable>
     <altitudeLayer>Item</altitudeLayer>
     <alwaysHaulable>true</alwaysHaulable>
-    <tickerType>Never</tickerType>
+    <tickerType>Normal</tickerType>
     <techLevel>Spacer</techLevel>
     <smeltable>true</smeltable>
     <graphicData>
@@ -110,18 +108,20 @@
       <li Class="CompProperties_Biocodable" />
       <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
       <li Class="MechanoidSettlements.CompProperties_EgerJumpPack">
-        <maxCharges>7</maxCharges>
-        <range>28.9</range>
-        <uraniumPerCharge>1</uraniumPerCharge>
+        <maxCharges>5</maxCharges>
+        <range>33.9</range>
+        <uraniumPerCharge>15</uraniumPerCharge>
+        <jumpDelayTicks>48</jumpDelayTicks>
+        <jumpCooldownTicks>300</jumpCooldownTicks>
       </li>
     </comps>
     <costList>
       <Apparel_PackJump>1</Apparel_PackJump>
-      <Plasteel>120</Plasteel>
-      <Uranium>40</Uranium>
-      <ComponentSpacer>4</ComponentSpacer>
-      <ComponentIndustrial>10</ComponentIndustrial>
-      <Steel>45</Steel>
+      <Plasteel>240</Plasteel>
+      <Uranium>80</Uranium>
+      <ComponentSpacer>8</ComponentSpacer>
+      <ComponentIndustrial>20</ComponentIndustrial>
+      <Steel>90</Steel>
     </costList>
     <statBases>
       <MaxHitPoints>1250</MaxHitPoints>
@@ -171,7 +171,6 @@
       </skillRequirements>
     </recipeMaker>
   </ThingDef>
-
   <ThingDef>
     <defName>MS_Apparel_EgerHelmet</defName>
     <label>шлем Егеря</label>
@@ -200,11 +199,12 @@
       <li Class="MechanoidSettlements.CompProperties_EgerQuality" />
     </comps>
     <costList>
-      <Plasteel>65</Plasteel>
-      <Uranium>15</Uranium>
-      <ComponentSpacer>2</ComponentSpacer>
-      <ComponentIndustrial>4</ComponentIndustrial>
-      <Steel>15</Steel>
+      <Apparel_GasMask MayRequire="Ludeon.RimWorld.Biotech">1</Apparel_GasMask>
+      <Plasteel>130</Plasteel>
+      <Uranium>30</Uranium>
+      <ComponentSpacer>4</ComponentSpacer>
+      <ComponentIndustrial>8</ComponentIndustrial>
+      <Steel>30</Steel>
     </costList>
     <statBases>
       <MaxHitPoints>750</MaxHitPoints>
@@ -220,6 +220,9 @@
       <SlaveSuppressionOffset>-2.25</SlaveSuppressionOffset>
       <VacuumResistance>1.00</VacuumResistance>
     </statBases>
+    <equippedStatOffsets>
+      <ToxicEnvironmentResistance MayRequire="Ludeon.RimWorld.Biotech">0.80</ToxicEnvironmentResistance>
+    </equippedStatOffsets>
     <apparel>
       <wornGraphicPath>Things/Apparel/EgerHelmet/EgerHelmet</wornGraphicPath>
       <bodyPartGroups>
@@ -250,5 +253,4 @@
       </skillRequirements>
     </recipeMaker>
   </ThingDef>
-
 </Defs>

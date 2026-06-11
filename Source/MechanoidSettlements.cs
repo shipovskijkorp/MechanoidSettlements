@@ -55,9 +55,11 @@ namespace MechanoidSettlements
 
     public class CompProperties_EgerJumpPack : CompProperties
     {
-        public int maxCharges = 7;
-        public float range = 28.9f;
-        public int uraniumPerCharge = 1;
+        public int maxCharges = 5;
+        public float range = 33.9f;
+        public int uraniumPerCharge = 15;
+        public int jumpDelayTicks = 48;
+        public int jumpCooldownTicks = 300;
 
         public CompProperties_EgerJumpPack()
         {
@@ -68,6 +70,10 @@ namespace MechanoidSettlements
     public class CompEgerJumpPack : ThingComp
     {
         private int charges = -1;
+        private int nextJumpTick = -1;
+        private int queuedJumpTick = -1;
+        private IntVec3 queuedJumpCell = IntVec3.Invalid;
+        private IntVec3 queuedJumpOrigin = IntVec3.Invalid;
 
         private CompProperties_EgerJumpPack Props => (CompProperties_EgerJumpPack)props;
         private Apparel ParentApparel => parent as Apparel;
@@ -84,15 +90,39 @@ namespace MechanoidSettlements
             set => charges = Mathf.Clamp(value, 0, Props.maxCharges);
         }
 
+        private bool JumpQueued => queuedJumpTick > 0;
+
         public override void PostExposeData()
         {
             base.PostExposeData();
             Scribe_Values.Look(ref charges, "egerJumpCharges", Props.maxCharges);
+            Scribe_Values.Look(ref nextJumpTick, "egerJumpNextJumpTick", -1);
+            Scribe_Values.Look(ref queuedJumpTick, "egerJumpQueuedTick", -1);
+            Scribe_Values.Look(ref queuedJumpCell, "egerJumpQueuedCell", IntVec3.Invalid);
+            Scribe_Values.Look(ref queuedJumpOrigin, "egerJumpQueuedOrigin", IntVec3.Invalid);
         }
 
         public override string CompInspectStringExtra()
         {
-            return "Прыжковые заряды: " + Charges + " / " + Props.maxCharges + "\nПерезарядка: " + Props.uraniumPerCharge + " урана за заряд";
+            string text = "Прыжковые заряды: " + Charges + " / " + Props.maxCharges + "\nПерезарядка: " + Props.uraniumPerCharge + " урана за заряд";
+            int now = Find.TickManager?.TicksGame ?? 0;
+            if (JumpQueued)
+                text += "\nПрыжок выполняется через: " + Mathf.CeilToInt(Mathf.Max(0, queuedJumpTick - now) / 60f).ToString("0") + " сек.";
+            else if (nextJumpTick > now)
+                text += "\nКД прыжка: " + Mathf.CeilToInt((nextJumpTick - now) / 60f).ToString("0") + " сек.";
+            return text;
+        }
+
+        public override void CompTick()
+        {
+            base.CompTick();
+            Pawn pawn = Wearer;
+            if (pawn == null || !JumpQueued)
+                return;
+
+            int now = Find.TickManager.TicksGame;
+            if (now >= queuedJumpTick)
+                ExecuteQueuedJump(pawn);
         }
 
         public override IEnumerable<Gizmo> CompGetWornGizmosExtra()
@@ -104,7 +134,7 @@ namespace MechanoidSettlements
             Command_Target jump = new Command_Target
             {
                 defaultLabel = "Прыжок Егеря",
-                defaultDesc = "Встроенный прыжковый ранец брони Егеря. Тратит один заряд.",
+                defaultDesc = "Встроенный прыжковый ранец брони Егеря. После активации прыжок срабатывает через 0.8 секунды, затем уходит на 5-секундную перезарядку. Тратит один заряд.",
                 targetingParams = new TargetingParameters
                 {
                     canTargetLocations = true,
@@ -112,11 +142,16 @@ namespace MechanoidSettlements
                     canTargetBuildings = false,
                     validator = target => IsValidJumpTarget(pawn, target.Cell)
                 },
-                action = target => TryJumpTo(pawn, target.Cell)
+                action = target => TryQueueJump(pawn, target.Cell)
             };
 
+            int now = Find.TickManager.TicksGame;
             if (Charges <= 0)
                 jump.Disable("Нет зарядов. Перезарядите броню ураном.");
+            else if (JumpQueued)
+                jump.Disable("Прыжок уже активирован.");
+            else if (nextJumpTick > now)
+                jump.Disable("Прыжковый ранец перезаряжается ещё " + Mathf.CeilToInt((nextJumpTick - now) / 60f).ToString("0") + " сек.");
             else if (pawn.Map == null || pawn.PositionHeld.Fogged(pawn.Map))
                 jump.Disable("Нельзя прыгнуть сейчас.");
 
@@ -151,29 +186,59 @@ namespace MechanoidSettlements
             return true;
         }
 
-        private void TryJumpTo(Pawn pawn, IntVec3 cell)
+        private void TryQueueJump(Pawn pawn, IntVec3 cell)
         {
-            if (Charges <= 0 || !IsValidJumpTarget(pawn, cell))
+            int now = Find.TickManager.TicksGame;
+            if (Charges <= 0 || JumpQueued || nextJumpTick > now || !IsValidJumpTarget(pawn, cell))
+                return;
+
+            queuedJumpCell = cell;
+            queuedJumpOrigin = pawn.Position;
+            queuedJumpTick = now + Mathf.Max(1, Props.jumpDelayTicks);
+            pawn.jobs?.StopAll();
+            pawn.pather?.StopDead();
+            Messages.Message("Прыжок Егеря активирован.", pawn, MessageTypeDefOf.NeutralEvent, false);
+        }
+
+        private void ExecuteQueuedJump(Pawn pawn)
+        {
+            IntVec3 target = queuedJumpCell;
+            IntVec3 origin = queuedJumpOrigin.IsValid ? queuedJumpOrigin : pawn.Position;
+            ClearQueuedJump();
+
+            if (Charges <= 0 || pawn.Map == null || pawn.Dead || pawn.Destroyed)
+                return;
+
+            // If the pawn was moved by another order during the 0.8s wind-up, cancel safely.
+            if (origin.IsValid && pawn.Position != origin)
+                return;
+
+            if (!IsValidJumpTarget(pawn, target))
                 return;
 
             Map map = pawn.Map;
-            if (map == null)
-                return;
-
             try
             {
                 pawn.jobs?.StopAll();
-                IntVec3 oldPos = pawn.Position;
+                pawn.pather?.StopDead();
                 pawn.DeSpawn(DestroyMode.Vanish);
-                GenSpawn.Spawn(pawn, cell, map);
+                GenSpawn.Spawn(pawn, target, map);
                 Charges--;
-                ThrowDustPuffCompat(oldPos.ToVector3Shifted(), map, 1.2f);
-                ThrowDustPuffCompat(cell.ToVector3Shifted(), map, 1.2f);
+                nextJumpTick = Find.TickManager.TicksGame + Mathf.Max(1, Props.jumpCooldownTicks);
+                ThrowDustPuffCompat(origin.ToVector3Shifted(), map, 1.2f);
+                ThrowDustPuffCompat(target.ToVector3Shifted(), map, 1.2f);
             }
             catch (Exception ex)
             {
                 Log.Warning("[MechanoidSettlements] Eger armor jump failed: " + ex.Message);
             }
+        }
+
+        private void ClearQueuedJump()
+        {
+            queuedJumpTick = -1;
+            queuedJumpCell = IntVec3.Invalid;
+            queuedJumpOrigin = IntVec3.Invalid;
         }
 
         private static void ThrowDustPuffCompat(Vector3 loc, Map map, float size)
@@ -255,6 +320,53 @@ namespace MechanoidSettlements
         }
     }
 
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  EGER SUIT FIRE IMMUNITY
+    // ═══════════════════════════════════════════════════════════════════
+
+    public static class EgerApparelUtility
+    {
+        public const string EgerSuitDefName = "MS_Apparel_EgerSuit";
+
+        public static bool WearsEgerSuit(Pawn pawn)
+        {
+            if (pawn?.apparel?.WornApparel == null)
+                return false;
+
+            for (int i = 0; i < pawn.apparel.WornApparel.Count; i++)
+            {
+                Apparel apparel = pawn.apparel.WornApparel[i];
+                if (apparel?.def?.defName == EgerSuitDefName)
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_FireUtility_TryAttachFire_EgerSuit
+    {
+        static IEnumerable<MethodBase> TargetMethods()
+        {
+            Type type = typeof(FireUtility);
+            foreach (MethodInfo method in AccessTools.GetDeclaredMethods(type))
+            {
+                if (method != null && (method.Name == "TryAttachFire" || method.Name == "AttachFire"))
+                    yield return method;
+            }
+        }
+
+        static bool Prefix(object __0)
+        {
+            Pawn pawn = __0 as Pawn;
+            if (pawn != null && EgerApparelUtility.WearsEgerSuit(pawn))
+                return false;
+
+            return true;
+        }
+    }
 
     // ═══════════════════════════════════════════════════════════════════
     //  WORLDGEN VISIBILITY — make the mech faction appear in the vanilla faction picker
@@ -3793,6 +3905,8 @@ namespace MechanoidSettlements
             string[] preferred =
             {
                 "MS_Gun_EMIRifle",
+                "MS_Gun_EMIMachineGun",
+                "MS_Gun_EMISniperRifle",
                 "Gun_ChargeLance",
                 "Gun_ChargeRifle"
             };
@@ -4048,8 +4162,14 @@ namespace MechanoidSettlements
         }
     }
 
+
+    public class EMIProjectileExtension : DefModExtension
+    {
+        public int stunTicks = 240;
+    }
+
     // ═══════════════════════════════════════════════════════════════════
-    //  EMI RIFLE PROJECTILE — hurts and stuns mechanoids, ignores living flesh
+    //  EMI SERIES PROJECTILE — damages mechanoids and turrets, ignores living flesh
     // ═══════════════════════════════════════════════════════════════════
 
     public class Projectile_EMIRifle : Bullet
@@ -4057,10 +4177,12 @@ namespace MechanoidSettlements
         protected override void Impact(Thing hitThing, bool blockedByShield = false)
         {
             Pawn pawn = hitThing as Pawn;
+            bool isMechanoid = pawn != null && pawn.RaceProps != null && pawn.RaceProps.IsMechanoid;
+            bool isTurret = hitThing is Building_Turret;
 
-            // The projectile is anti-mech only. Living flesh and other non-mech targets
-            // intentionally take no damage and only eat the projectile.
-            if (pawn == null || pawn.RaceProps == null || !pawn.RaceProps.IsMechanoid)
+            // EMI-series weapons are anti-machine weapons. They damage mechanoids
+            // and turrets, but intentionally do nothing to living flesh and other targets.
+            if (!isMechanoid && !isTurret)
             {
                 Destroy(DestroyMode.Vanish);
                 return;
@@ -4068,16 +4190,21 @@ namespace MechanoidSettlements
 
             try
             {
-                // Let vanilla Bullet.Impact apply the actual HP damage from XML
-                // (MS_Bullet_EMIRifle uses Bullet, 34 damage, 0.35 AP). The previous manual
-                // pawn.TakeDamage path could still behave like a pure EMP/stun in some cases.
-                // Base impact also handles battle log, armor, hit parts, impact effects, etc.
-                pawn.stances?.stunner?.StunFor(240, launcher);
+                // Let vanilla Bullet.Impact apply HP damage, armor penetration, battle log,
+                // impact effects, and hit-part handling from the XML projectile def.
+                if (isMechanoid)
+                {
+                    EMIProjectileExtension extension = def.GetModExtension<EMIProjectileExtension>();
+                    int stunTicks = extension != null ? extension.stunTicks : 240;
+                    if (stunTicks > 0)
+                        pawn.stances?.stunner?.StunFor(stunTicks, launcher);
+                }
+
                 base.Impact(hitThing, blockedByShield);
             }
             catch (Exception ex)
             {
-                Log.Warning("[MechanoidSettlements] EMI rifle projectile failed on mechanoid target: " + ex.Message);
+                Log.Warning("[MechanoidSettlements] EMI-series projectile failed on mechanical target: " + ex.Message);
                 Destroy(DestroyMode.Vanish);
             }
         }
