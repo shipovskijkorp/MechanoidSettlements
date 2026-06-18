@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <ThingDef ParentName="BaseMechanoidWalker">
+    <defName>Mech_PReaperX</defName>
+    <label>Плазма жнец</label>
+    <description>Быстрый штурмовой механоид на базе жнеца. Его усиленные плазменные лезвия прорезают броню и оставляют на цели горящий плазменный след.</description>
+    <statBases>
+      <MoveSpeed>7.50</MoveSpeed>
+      <ArmorRating_Sharp>1.50</ArmorRating_Sharp>
+      <ArmorRating_Blunt>1.00</ArmorRating_Blunt>
+      <ArmorRating_Heat>2.00</ArmorRating_Heat>
+      <BandwidthCost MayRequire="Ludeon.RimWorld.Biotech">3</BandwidthCost>
+      <ControlTakingTime MayRequire="Ludeon.RimWorld.Biotech">18</ControlTakingTime>
+    </statBases>
+    <costList>
+      <ComponentSpacer>1</ComponentSpacer>
+      <ComponentIndustrial>6</ComponentIndustrial>
+      <Plasteel>100</Plasteel>
+      <Chemfuel>100</Chemfuel>
+      <Uranium>40</Uranium>
+    </costList>
+    <tools>
+      <li>
+        <label>левое плазменное лезвие</label>
+        <capacities>
+          <li>Cut</li>
+          <li>Stab</li>
+        </capacities>
+        <power>12.5</power>
+        <cooldownTime>2</cooldownTime>
+        <armorPenetration>1.20</armorPenetration>
+        <linkedBodyPartsGroup>LeftBlade</linkedBodyPartsGroup>
+        <alwaysTreatAsWeapon>true</alwaysTreatAsWeapon>
+        <extraMeleeDamages>
+          <li>
+            <def>Flame</def>
+            <amount>10</amount>
+            <chance>0.40</chance>
+          </li>
+        </extraMeleeDamages>
+      </li>
+      <li>
+        <label>правое плазменное лезвие</label>
+        <capacities>
+          <li>Cut</li>
+          <li>Stab</li>
+        </capacities>
+        <power>12.5</power>
+        <cooldownTime>2</cooldownTime>
+        <armorPenetration>1.20</armorPenetration>
+        <linkedBodyPartsGroup>RightBlade</linkedBodyPartsGroup>
+        <alwaysTreatAsWeapon>true</alwaysTreatAsWeapon>
+        <extraMeleeDamages>
+          <li>
+            <def>Flame</def>
+            <amount>10</amount>
+            <chance>0.40</chance>
+          </li>
+        </extraMeleeDamages>
+      </li>
+      <li>
+        <label>голова</label>
+        <capacities>
+          <li>Blunt</li>
+        </capacities>
+        <power>9</power>
+        <cooldownTime>2</cooldownTime>
+        <linkedBodyPartsGroup>HeadAttackTool</linkedBodyPartsGroup>
+        <ensureLinkedBodyPartsGroupAlwaysUsable>true</ensureLinkedBodyPartsGroupAlwaysUsable>
+        <chanceFactor>0.2</chanceFactor>
+      </li>
+    </tools>
+    <race>
+      <body>Scyther</body>
+      <baseBodySize>1.4</baseBodySize>
+      <baseHealthScale>1.32</baseHealthScale>
+      <soundMeleeHitPawn>Pawn_Melee_MechanoidSlash_HitPawn</soundMeleeHitPawn>
+      <soundMeleeHitBuilding>Pawn_Melee_MechanoidSlash_HitBuilding</soundMeleeHitBuilding>
+      <soundMeleeMiss>Pawn_Melee_MechanoidSlash_Miss</soundMeleeMiss>
+    </race>
+  </ThingDef>
+
+  <PawnKindDef ParentName="BaseMechanoidKind">
+    <defName>Mech_PReaperX</defName>
+    <label>Плазма жнец</label>
+    <race>Mech_PReaperX</race>
+    <combatPower>240</combatPower>
+    <lifeStages>
+      <li>
+        <bodyGraphicData>
+          <texPath>Things/Pawn/Mechanoid/PlasmaScyther/PlasmaScyther</texPath>
+          <graphicClass>Graphic_Multi</graphicClass>
+          <drawSize>1.6</drawSize>
+          <shadowData>
+            <volume>(0.4, 0.8, 0.4)</volume>
+          </shadowData>
+        </bodyGraphicData>
+      </li>
+    </lifeStages>
+    <weaponMoney>
+      <min>0</min>
+      <max>0</max>
+    </weaponMoney>
+    <weaponTags>
+    </weaponTags>
+  </PawnKindDef>
+
+</Defs>

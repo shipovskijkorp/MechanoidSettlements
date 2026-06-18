@@ -18,6 +18,48 @@ namespace MechanoidSettlements
     //  MOD INIT
     // ═══════════════════════════════════════════════════════════════════
 
+    // ═══════════════════════════════════════════════════════════════════
+    //  MOD SETTINGS
+    // ═══════════════════════════════════════════════════════════════════
+
+    public class MechanoidSettlementsSettings : ModSettings
+    {
+        /// <summary>Maximum number of settlement upgrades allowed per daily strategic tick.</summary>
+        public int maxUpgradesPerCycle = 3;
+
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            Scribe_Values.Look(ref maxUpgradesPerCycle, "maxUpgradesPerCycle", 3);
+        }
+    }
+
+    public class MechanoidSettlementsModMain : Mod
+    {
+        public static MechanoidSettlementsSettings Settings;
+
+        public MechanoidSettlementsModMain(ModContentPack content) : base(content)
+        {
+            Settings = GetSettings<MechanoidSettlementsSettings>();
+        }
+
+        public override string SettingsCategory() => "Mechanoid Settlements";
+
+        public override void DoSettingsWindowContents(Rect inRect)
+        {
+            Listing_Standard listing = new Listing_Standard();
+            listing.Begin(inRect);
+
+            listing.Label("MS_SettingMaxUpgradesPerCycle".Translate() + ": " + Settings.maxUpgradesPerCycle);
+            Settings.maxUpgradesPerCycle = (int)listing.Slider(Settings.maxUpgradesPerCycle, 1f, 20f);
+            listing.Gap(4f);
+            listing.Label("MS_SettingMaxUpgradesPerCycleDesc".Translate());
+
+            listing.End();
+            base.DoSettingsWindowContents(inRect);
+        }
+    }
+
     [StaticConstructorOnStartup]
     public static class MechanoidSettlementsMod
     {
@@ -1548,6 +1590,7 @@ namespace MechanoidSettlements
         private int ticksUntilNextProductionCycle;
         private int ticksUntilNextDailyStrategicTick;
         private int nextRetaliationRaidTick = -1;
+        private int upgradeCooldownEndTick = -1;
         private bool starterStockpileGranted;
 
         private float mechResources;
@@ -1949,14 +1992,19 @@ namespace MechanoidSettlements
 
         private void TrySpendResourcesOnUpgrades()
         {
+            // Cooldown of 1 in-game day after any successful upgrade.
+            if (upgradeCooldownEndTick >= 0 && Find.TickManager.TicksGame < upgradeCooldownEndTick)
+                return;
+
             RegisterExistingWorldSettlements();
             PruneInvalidSettlementRecords();
 
             int upgraded = 0;
             int safety = 0;
             float spendableResources = mechResources - ConstructionReserveForPriority();
+            int maxUpgradesThisCycle = MechanoidSettlementsModMain.Settings?.maxUpgradesPerCycle ?? 3;
 
-            while (spendableResources >= UpgradeCost && safety++ < 256)
+            while (spendableResources >= UpgradeCost && safety++ < 256 && upgraded < maxUpgradesThisCycle)
             {
                 MechanoidSettlement settlement = settlements
                     .Where(s => s != null && s.CanUpgrade && s.UpgradePoints >= s.UpgradePointCostToNextTier)
@@ -1974,6 +2022,8 @@ namespace MechanoidSettlements
                     spendableResources -= UpgradeCost;
                     upgraded++;
                     MarkWorldObjectsDirty();
+                    // Activate 1-day cooldown after successful upgrade.
+                    upgradeCooldownEndTick = Find.TickManager.TicksGame + GenDate.TicksPerDay;
                     // Re-register immediately because Upgrade replaces the world object.
                     RegisterExistingWorldSettlements();
                     continue;
@@ -2285,7 +2335,7 @@ namespace MechanoidSettlements
         {
             string[] names =
             {
-                "Mech_Militor", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron",
+                "Mech_Militor", "Mech_Scyther", "Mech_PReaperX", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron",
                 "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner",
                 "Mech_Diabolus", "Mech_Warqueen", "Mech_Apocriton"
             };
@@ -2506,6 +2556,7 @@ namespace MechanoidSettlements
             Scribe_Values.Look(ref ticksUntilNextProductionCycle, "ticksUntilNextProductionCycle", ProductionIntervalDays * GenDate.TicksPerDay);
             Scribe_Values.Look(ref ticksUntilNextDailyStrategicTick, "ticksUntilNextDailyStrategicTick", GenDate.TicksPerDay);
             Scribe_Values.Look(ref nextRetaliationRaidTick, "nextRetaliationRaidTick", -1);
+            Scribe_Values.Look(ref upgradeCooldownEndTick, "upgradeCooldownEndTick", -1);
             Scribe_Values.Look(ref starterStockpileGranted, "starterStockpileGranted", false);
             Scribe_Values.Look(ref mechResources, "mechResources", 0f);
             Scribe_Values.Look(ref productionPoints, "productionPoints", 0f);
@@ -2885,7 +2936,7 @@ namespace MechanoidSettlements
 
     // ═══════════════════════════════════════════════════════════════════
     //  MAP CONTENT — builds a simple mechanoid base when the player enters it
-    // ═══════════════════════════════════════════════════════════════════
+    // ════════════════════════════���══════════════════════════════════════
 
     public class MapComponent_MechanoidSettlementContent : MapComponent
     {
@@ -4086,15 +4137,16 @@ namespace MechanoidSettlements
             if (tier == MechanoidSettlementTier.Outpost)
             {
                 names.AddRange(new[] { "Mech_Militor", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman" });
+                if (playerPoints >= 1400f) names.Add("Mech_PReaperX");
                 if (playerPoints >= 1600f) names.Add("Mech_Tesseron");
             }
             else if (tier == MechanoidSettlementTier.HiveCluster)
             {
-                names.AddRange(new[] { "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner" });
+                names.AddRange(new[] { "Mech_Scyther", "Mech_PReaperX", "Mech_Lancer", "Mech_Pikeman", "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner" });
             }
             else
             {
-                names.AddRange(new[] { "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman" });
+                names.AddRange(new[] { "Mech_PReaperX", "Mech_Tesseron", "Mech_Tunneler", "Mech_CentipedeGunner", "Mech_CentipedeBlaster", "Mech_CentipedeBurner", "Mech_Scyther", "Mech_Lancer", "Mech_Pikeman" });
             }
 
             return names.Select(name => DefDatabase<PawnKindDef>.GetNamedSilentFail(name)).Where(def => def != null).Distinct().ToList();

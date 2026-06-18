@@ -62,6 +62,9 @@
     </statBases>
     <recipeMaker>
       <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <recipeUsers>
+        <li>FabricationBench</li>
+      </recipeUsers>
       <skillRequirements>
         <Crafting>10</Crafting>
       </skillRequirements>
@@ -164,6 +167,9 @@
     </statBases>
     <recipeMaker>
       <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <recipeUsers>
+        <li>FabricationBench</li>
+      </recipeUsers>
       <skillRequirements>
         <Crafting>11</Crafting>
       </skillRequirements>
@@ -266,6 +272,9 @@
     </statBases>
     <recipeMaker>
       <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <recipeUsers>
+        <li>FabricationBench</li>
+      </recipeUsers>
       <skillRequirements>
         <Crafting>12</Crafting>
       </skillRequirements>
@@ -366,6 +375,9 @@
     </statBases>
     <recipeMaker>
       <researchPrerequisite>MS_EMIRifleResearch</researchPrerequisite>
+      <recipeUsers>
+        <li>FabricationBench</li>
+      </recipeUsers>
       <skillRequirements>
         <Crafting>12</Crafting>
       </skillRequirements>

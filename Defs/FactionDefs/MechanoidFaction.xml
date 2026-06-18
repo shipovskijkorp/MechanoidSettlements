@@ -51,6 +51,7 @@
         <commonality>1</commonality>
         <options>
           <Mech_Scyther>10</Mech_Scyther>
+          <Mech_PReaperX>3</Mech_PReaperX>
           <Mech_Pikeman>8</Mech_Pikeman>
           <Mech_Lancer>8</Mech_Lancer>
           <Mech_CentipedeGunner>4</Mech_CentipedeGunner>
@@ -62,6 +63,7 @@
         <commonality>1</commonality>
         <options>
           <Mech_Scyther>10</Mech_Scyther>
+          <Mech_PReaperX>3</Mech_PReaperX>
           <Mech_Pikeman>8</Mech_Pikeman>
           <Mech_Lancer>8</Mech_Lancer>
           <Mech_CentipedeGunner>4</Mech_CentipedeGunner>

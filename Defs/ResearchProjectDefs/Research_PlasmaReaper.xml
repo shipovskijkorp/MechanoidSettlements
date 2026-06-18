@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <ResearchProjectDef MayRequire="Ludeon.RimWorld.Biotech">
+    <defName>MS_PlasmaReaperResearch</defName>
+    <label>Плазма жнец</label>
+    <description>Адаптация ультратехнологий механоидов для создания быстрых жнецов с плазменными лезвиями и усиленной бронёй.</description>
+    <baseCost>6000</baseCost>
+    <tab>Main</tab>
+    <techLevel>Ultra</techLevel>
+    <prerequisites>
+      <li>UltraMechtech</li>
+    </prerequisites>
+    <researchViewX>18</researchViewX>
+    <researchViewY>6</researchViewY>
+  </ResearchProjectDef>
+
+</Defs>
